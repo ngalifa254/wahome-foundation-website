@@ -237,6 +237,7 @@ function DonateModal({
   const [donationReceipt, setDonationReceipt] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const donationIdRef = useRef<string | null>(null);
+  const donationAttemptIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isOpen && initialAmount) setAmount(String(initialAmount));
@@ -246,10 +247,11 @@ function DonateModal({
     if (!functions) throw new Error("Donations are unavailable because the payment service is not configured.");
     setPaymentError("");
     const startDonation = httpsCallable<
-      {amount: number; firstName: string; lastName: string; email: string},
+      {amount: number; firstName: string; lastName: string; email: string; attemptId: string},
       {donationId: string; orderId: string}
     >(functions, "startDonationPayPalOrder");
-    const result = await startDonation({amount: Number(amount), firstName, lastName, email});
+    donationAttemptIdRef.current ??= crypto.randomUUID();
+    const result = await startDonation({amount: Number(amount), firstName, lastName, email, attemptId: donationAttemptIdRef.current});
     donationIdRef.current = result.data.donationId;
     return result.data.orderId;
   }, [amount, email, firstName, lastName]);
@@ -270,6 +272,8 @@ function DonateModal({
   }, []);
 
   const closeDonationModal = () => {
+    donationAttemptIdRef.current = null;
+    donationIdRef.current = null;
     if (submitted) {
       setSubmitted(false);
       setDonationReceipt("");
@@ -277,7 +281,6 @@ function DonateModal({
       setFirstName("");
       setLastName("");
       setEmail("");
-      donationIdRef.current = null;
     }
     onClose();
   };

@@ -64,6 +64,10 @@ export interface GeneralDonation {
   createdAt: string;
 }
 
+const DONATION_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+const isStaleDonation = (donation: GeneralDonation) => donation.paymentStatus === "pending" &&
+  Boolean(donation.createdAt) && Date.now() - Date.parse(donation.createdAt) >= DONATION_STALE_AFTER_MS;
+
 interface ListGeneralDonationsResponse {
   donations: GeneralDonation[];
 }
@@ -148,7 +152,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [inquiryLoadError, setInquiryLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<"all" | "verified" | "pending">("all");
-  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "verified" | "pending" | "failed">("all");
+  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "verified" | "pending" | "failed" | "stale">("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedParticipant, setSelectedParticipant] = useState<Registration | null>(null);
@@ -461,7 +465,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       item.donorEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.paymentReceipt.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.paymentReference.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesTab = activeDonationTab === "all" || item.paymentStatus === activeDonationTab;
+    const matchesTab = activeDonationTab === "all" || (activeDonationTab === "stale" ? isStaleDonation(item) :
+      activeDonationTab === "pending" ? item.paymentStatus === "pending" && !isStaleDonation(item) : item.paymentStatus === activeDonationTab);
     return matchesSearch && matchesTab;
   });
   const filteredSponsorInquiries = sponsorInquiries.filter((item) => {
@@ -470,7 +475,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       .some((value) => value.toLowerCase().includes(query));
   });
   const verifiedDonationCount = donations.filter((donation) => donation.paymentStatus === "verified").length;
-  const pendingDonationCount = donations.filter((donation) => donation.paymentStatus === "pending").length;
+  const pendingDonationCount = donations.filter((donation) => donation.paymentStatus === "pending" && !isStaleDonation(donation)).length;
+  const staleDonationCount = donations.filter(isStaleDonation).length;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 font-sans antialiased">
@@ -871,12 +877,13 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                   <p className="text-xs text-slate-500">Verified donations</p>
                   <p className="text-lg font-bold text-slate-900">{verifiedDonationCount} of {donations.length}</p>
                   <p className="text-[11px] text-slate-400">Pending: {pendingDonationCount}</p>
+                  <p className="text-[11px] text-slate-400">Stale pending: {staleDonationCount}</p>
                 </div>
               </div>
 
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl w-fit">
-                  {(["all", "verified", "pending", "failed"] as const).map((status) => (
+                  {(["all", "verified", "pending", "stale", "failed"] as const).map((status) => (
                     <button
                       key={status}
                       onClick={() => setActiveDonationTab(status)}
@@ -884,7 +891,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                         activeDonationTab === status ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
                       }`}
                     >
-                      {status === "all" ? `All (${donations.length})` : `${status} (${donations.filter((donation) => donation.paymentStatus === status).length})`}
+                      {status === "all" ? `All (${donations.length})` : status === "stale" ? `Stale (${staleDonationCount})` :
+                        `${status} (${donations.filter((donation) => donation.paymentStatus === status && (status !== "pending" || !isStaleDonation(donation))).length})`}
                     </button>
                   ))}
                 </div>
@@ -942,7 +950,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                               "text-amber-700 bg-amber-50 border border-amber-200"
                         }`}>
                           {donation.paymentStatus === "verified" ? <CheckCircle2 className="w-3 h-3" /> : donation.paymentStatus === "pending" ? <Clock className="w-3 h-3" /> : null}
-                          {donation.paymentStatus === "verified" ? "Verified" : donation.paymentStatus === "failed" ? "Failed" : "Pending"}
+                          {donation.paymentStatus === "verified" ? "Verified" : donation.paymentStatus === "failed" ? "Failed" :
+                            isStaleDonation(donation) ? "Stale pending" : "Pending"}
                         </span>
                       </div>
                       {donation.paymentStatus === "pending" && (

@@ -55,6 +55,10 @@ export default function PayPalCheckoutButton({
   const containerRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({createOrder, onApprove, onError});
   const [loading, setLoading] = useState(true);
+  const [processing, setProcessing] = useState(false);
+  const createOrderInFlightRef = useRef<Promise<string> | null>(null);
+  const approvalInFlightRef = useRef<Promise<void> | null>(null);
+  const completedOrderRef = useRef<string | null>(null);
   const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID;
 
   useEffect(() => {
@@ -73,8 +77,33 @@ export default function PayPalCheckoutButton({
       if (!active || !container || !window.paypal) return;
       setLoading(false);
       return window.paypal.Buttons({
-        createOrder: () => callbacksRef.current.createOrder(),
-        onApprove: (data) => callbacksRef.current.onApprove(data),
+        createOrder: () => {
+          if (createOrderInFlightRef.current) return createOrderInFlightRef.current;
+          setProcessing(true);
+          const pending = Promise.resolve().then(() => callbacksRef.current.createOrder());
+          createOrderInFlightRef.current = pending;
+          const clearPending = () => {
+            if (createOrderInFlightRef.current === pending) createOrderInFlightRef.current = null;
+            setProcessing(false);
+          };
+          void pending.then(clearPending, clearPending);
+          return pending;
+        },
+        onApprove: (data) => {
+          if (completedOrderRef.current === data.orderID) return Promise.resolve();
+          if (approvalInFlightRef.current) return approvalInFlightRef.current;
+          setProcessing(true);
+          const pending = Promise.resolve().then(() => callbacksRef.current.onApprove(data)).then(() => {
+            completedOrderRef.current = data.orderID;
+          });
+          approvalInFlightRef.current = pending;
+          const clearPending = () => {
+            if (approvalInFlightRef.current === pending) approvalInFlightRef.current = null;
+            setProcessing(false);
+          };
+          void pending.then(clearPending, clearPending);
+          return pending;
+        },
         onError: (error) => callbacksRef.current.onError(error),
         style: {layout: "vertical", shape: "rect", label: "paypal", tagline: false},
       }).render(container);
@@ -92,8 +121,9 @@ export default function PayPalCheckoutButton({
   }, [clientId]);
 
   if (!clientId) return <p className="text-sm text-red-700">PayPal checkout is not configured yet.</p>;
-  return <div>
+  return <div aria-busy={processing}>
     {loading && <p className="mb-2 text-center text-xs text-slate-500">Loading secure PayPal checkout…</p>}
-    <div ref={containerRef} />
+    {processing && <p className="mb-2 text-center text-xs text-slate-500" role="status">Processing your donation securely…</p>}
+    <div ref={containerRef} className={processing ? "pointer-events-none opacity-60" : ""} />
   </div>;
 }

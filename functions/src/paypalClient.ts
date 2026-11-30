@@ -5,6 +5,7 @@ export interface PayPalOrderInput {
   currency: string;
   reference: string;
   description: string;
+  requestId?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -143,6 +144,7 @@ export async function createPayPalOrder(
     headers: {
       "Authorization": `Bearer ${accessToken}`,
       "content-type": "application/json",
+      ...(input.requestId ? {"PayPal-Request-Id": input.requestId} : {}),
     },
     body: JSON.stringify({
       intent: "CAPTURE",
@@ -194,6 +196,7 @@ export async function capturePayPalOrder(
       headers: {
         "Authorization": `Bearer ${accessToken}`,
         "content-type": "application/json",
+        "PayPal-Request-Id": `capture-${orderId}`,
       },
       body: "{}",
       signal: AbortSignal.timeout(15000),

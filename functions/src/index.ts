@@ -1,7 +1,7 @@
 /* eslint-disable max-len */
 import {getApps, initializeApp} from "firebase-admin/app";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
-import {randomBytes} from "node:crypto";
+import {randomBytes, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
@@ -280,6 +280,13 @@ export const startDonationPayPalOrder = onCall({
   const firstName = requiredText(data, "firstName", 80);
   const lastName = typeof data.lastName === "string" ? data.lastName.trim().replace(/\s+/g, " ").slice(0, 80) : "";
   const email = typeof data.email === "string" ? data.email.trim().toLowerCase() : "";
+  const requestedAttemptId = typeof data.attemptId === "string" ? data.attemptId.trim() : "";
+  if (requestedAttemptId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedAttemptId)) {
+    throw new HttpsError("invalid-argument", "The donation attempt is invalid. Please refresh and try again.");
+  }
+  // Keep compatibility with already-open pages while newer clients send a
+  // stable attempt ID that survives retries and duplicate clicks.
+  const attemptId = requestedAttemptId || randomUUID();
   if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     throw new HttpsError("invalid-argument", "Please enter a valid email address.");
   }
@@ -288,20 +295,42 @@ export const startDonationPayPalOrder = onCall({
     throw new HttpsError("invalid-argument", "Enter a donation amount between $1 and $10,000.");
   }
   const roundedAmount = Math.round(amount * 100) / 100;
-  const donationRef = db.collection("donations").doc();
+  const donationRef = db.collection("donations").doc(`don_${attemptId}`);
   const donationAmount = roundedAmount.toFixed(2);
   const displayName = `${firstName} ${lastName}`.trim();
-  await donationRef.set({
-    provider: "paypal",
-    paymentStatus: "pending",
-    paymentReference: donationRef.id,
-    amount: roundedAmount,
-    currency: donationCurrency,
-    donorName: displayName,
-    donorEmail: email || null,
-    givingFrequency: "One time",
-    createdAt: FieldValue.serverTimestamp(),
+  const existingOrderId = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(donationRef);
+    const existing = snapshot.data();
+    if (snapshot.exists) {
+      if (existing?.provider !== "paypal" || existing.amount !== roundedAmount ||
+        existing.currency !== donationCurrency || existing.donorName !== displayName ||
+        (existing.donorEmail || "") !== (email || "")) {
+        throw new HttpsError("already-exists", "This donation attempt was already used with different details. Start a new donation.");
+      }
+      if (existing.paymentStatus === "verified") {
+        throw new HttpsError("already-exists", "This donation has already been completed.");
+      }
+      if (typeof existing.paypalOrderId === "string" && existing.paypalOrderId) {
+        return existing.paypalOrderId;
+      }
+      transaction.update(donationRef, {paymentStatus: "pending", paymentError: FieldValue.delete()});
+      return "";
+    }
+    transaction.create(donationRef, {
+      provider: "paypal",
+      paymentStatus: "pending",
+      paymentReference: donationRef.id,
+      checkoutAttemptId: attemptId,
+      amount: roundedAmount,
+      currency: donationCurrency,
+      donorName: displayName,
+      donorEmail: email || null,
+      givingFrequency: "One time",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return "";
   });
+  if (existingOrderId) return {donationId: donationRef.id, orderId: existingOrderId};
 
   try {
     const order = await createPayPalOrder({
@@ -311,11 +340,28 @@ export const startDonationPayPalOrder = onCall({
       currency: donationCurrency,
       reference: donationRef.id,
       description: "Donation to Wahome Foundation",
+      requestId: attemptId,
     }, paypalMode.value());
-    await donationRef.update({paypalOrderId: order.id, paymentStartedAt: FieldValue.serverTimestamp()});
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(donationRef);
+      const existing = snapshot.data();
+      if (!snapshot.exists || existing?.provider !== "paypal") {
+        throw new HttpsError("not-found", "We could not save this donation. Please contact the foundation before retrying.");
+      }
+      if (existing.paymentStatus === "verified") return;
+      if (existing.paypalOrderId && existing.paypalOrderId !== order.id) {
+        throw new HttpsError("already-exists", "A different PayPal order is already attached to this donation.");
+      }
+      transaction.update(donationRef, {paypalOrderId: order.id, paymentStatus: "pending", paymentStartedAt: FieldValue.serverTimestamp()});
+    });
     return {donationId: donationRef.id, orderId: order.id};
   } catch (error) {
-    await donationRef.update({paymentStatus: "failed", paymentError: "checkout_creation_failed"});
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(donationRef);
+      if (snapshot.exists && !snapshot.data()?.paypalOrderId && snapshot.data()?.paymentStatus !== "verified") {
+        transaction.update(donationRef, {paymentStatus: "failed", paymentError: "checkout_creation_failed"});
+      }
+    });
     console.error("PayPal donation order creation failed", error instanceof Error ? error.message : "unknown error");
     throw new HttpsError("unavailable", "PayPal checkout could not start right now. Please try again.");
   }
@@ -361,12 +407,21 @@ export const captureDonationPayPalOrder = onCall({
   }
   if (!capturedOrder) throw new HttpsError("failed-precondition", "PayPal could not verify the completed donation amount.");
   const capture = capturedOrder.purchase_units?.[0]?.payments?.captures?.[0];
-  await donationRef.update({
-    paymentStatus: "verified",
-    paymentReceipt: capture?.id || orderId,
-    paidAt: FieldValue.serverTimestamp(),
+  const receipt = capture?.id || orderId;
+  const finalReceipt = await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(donationRef);
+    if (!current.exists) throw new HttpsError("not-found", "We could not find this donation.");
+    if (current.data()?.paymentStatus === "verified") {
+      return current.data()?.paymentReceipt || receipt;
+    }
+    transaction.update(donationRef, {
+      paymentStatus: "verified",
+      paymentReceipt: receipt,
+      paidAt: FieldValue.serverTimestamp(),
+    });
+    return receipt;
   });
-  return {paymentStatus: "verified" as const, receipt: capture?.id || orderId};
+  return {paymentStatus: "verified" as const, receipt: finalReceipt};
 });
 
 // Retained for compatibility with any admin sessions still running the
@@ -452,13 +507,21 @@ export const reconcileDonationPayPalCapture = onCall({
     capture.amount?.currency_code !== donationCurrency || !matchesDonation) {
     throw new HttpsError("failed-precondition", "This capture does not match the pending donation.");
   }
-  await donationRef.update({
-    provider: "paypal",
-    paymentStatus: "verified",
-    paymentReceipt: capture.id,
-    paidAt: FieldValue.serverTimestamp(),
+  const finalReceipt = await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(donationRef);
+    if (!current.exists) throw new HttpsError("not-found", "We could not find this PayPal donation.");
+    if (current.data()?.paymentStatus === "verified") {
+      return current.data()?.paymentReceipt || capture.id;
+    }
+    transaction.update(donationRef, {
+      provider: "paypal",
+      paymentStatus: "verified",
+      paymentReceipt: capture.id,
+      paidAt: FieldValue.serverTimestamp(),
+    });
+    return capture.id;
   });
-  return {paymentStatus: "verified" as const, receipt: capture.id};
+  return {paymentStatus: "verified" as const, receipt: finalReceipt};
 });
 
 export const reconcileRacePayPalCapture = onCall({
