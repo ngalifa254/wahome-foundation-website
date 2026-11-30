@@ -13,7 +13,7 @@ declare global {
         action: string;
         callback: (token: string) => void;
         "expired-callback"?: () => void;
-        "error-callback"?: () => void;
+        "error-callback"?: (errorCode: string) => void;
       }) => string;
       reset: (widgetId?: string) => void;
       remove?: (widgetId: string) => void;
@@ -52,6 +52,7 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
   const [status, setStatus] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileError, setTurnstileError] = useState("");
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
@@ -65,9 +66,18 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
       turnstileWidgetId.current = window.turnstile.render(turnstileContainer.current, {
         sitekey: siteKey,
         action: "event_sponsor_inquiry",
-        callback: setTurnstileToken,
+        callback: (token) => {
+          setTurnstileToken(token);
+          setTurnstileError("");
+        },
         "expired-callback": () => setTurnstileToken(""),
-        "error-callback": () => setTurnstileToken(""),
+        "error-callback": (errorCode) => {
+          setTurnstileToken("");
+          console.warn("Turnstile widget error", errorCode);
+          setTurnstileError(errorCode === "110200" ?
+            "This website address is not authorized for the spam protection check. Please contact us." :
+            "The spam protection check could not connect. Refresh the page or try another network.");
+        },
       });
       window.clearInterval(timer);
     };
@@ -135,6 +145,7 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
       <div className={`${fieldClass} run-field-wide`}><label htmlFor="sponsor-message">How would you like to support the event? *</label><textarea id="sponsor-message" name="supportMessage" rows={5} minLength={10} maxLength={2000} required /></div>
     </div>
     {siteKey && <div ref={turnstileContainer} />}
+    {turnstileError && <p className="run-form-status" role="alert">{turnstileError}</p>}
     {!configured && <p className="run-form-status" role="status">Sponsor inquiry submission is not configured in this environment.</p>}
     <button className="button button-green" type="submit" disabled={isSubmitting || !configured}>{isSubmitting ? "Submitting…" : "Send sponsor inquiry"} <ArrowRight size={17} /></button>
     <p className="run-form-status" role="status" aria-live="polite">{status}</p>

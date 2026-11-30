@@ -6,6 +6,8 @@ export interface PayPalOrderInput {
   reference: string;
   description: string;
   requestId?: string;
+  landingPage?: "GUEST_CHECKOUT";
+  shippingPreference?: "NO_SHIPPING";
   fetchImpl?: typeof fetch;
 }
 
@@ -148,6 +150,18 @@ export async function createPayPalOrder(
     },
     body: JSON.stringify({
       intent: "CAPTURE",
+      ...(input.shippingPreference ? {
+        payment_source: {
+          paypal: {
+            experience_context: {
+              ...(input.landingPage ? {landing_page: input.landingPage} : {}),
+              ...(input.shippingPreference ? {
+                shipping_preference: input.shippingPreference,
+              } : {}),
+            },
+          },
+        },
+      } : {}),
       purchase_units: [{
         reference_id: input.reference,
         custom_id: input.reference,

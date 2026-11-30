@@ -341,6 +341,8 @@ export const startDonationPayPalOrder = onCall({
       reference: donationRef.id,
       description: "Donation to Wahome Foundation",
       requestId: attemptId,
+      landingPage: "GUEST_CHECKOUT",
+      shippingPreference: "NO_SHIPPING",
     }, paypalMode.value());
     await db.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(donationRef);

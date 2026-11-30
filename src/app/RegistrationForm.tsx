@@ -49,7 +49,7 @@ declare global {
         action: string;
         callback: (token: string) => void;
         "expired-callback"?: () => void;
-        "error-callback"?: () => void;
+        "error-callback"?: (errorCode: string) => void;
       }) => string;
       reset: (widgetId?: string) => void;
       remove?: (widgetId: string) => void;
@@ -77,6 +77,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
 
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileError, setTurnstileError] = useState("");
   const [error, setError] = useState("");
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
@@ -93,9 +94,18 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       turnstileWidgetId.current = window.turnstile.render(turnstileContainer.current, {
         sitekey: turnstileSiteKey,
         action: "event_registration",
-        callback: setTurnstileToken,
+        callback: (token) => {
+          setTurnstileToken(token);
+          setTurnstileError("");
+        },
         "expired-callback": () => setTurnstileToken(""),
-        "error-callback": () => setTurnstileToken(""),
+        "error-callback": (errorCode) => {
+          setTurnstileToken("");
+          console.warn("Turnstile widget error", errorCode);
+          setTurnstileError(errorCode === "110200" ?
+            "This website address is not authorized for the spam protection check. Please contact us." :
+            "The spam protection check could not connect. Refresh the page or try another network.");
+        },
       });
       window.clearInterval(timer);
     };
@@ -370,6 +380,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         {turnstileSiteKey ? (
           <div>
             <div ref={turnstileContainer} />
+            {turnstileError && <p role="alert" className="mt-2 text-xs text-red-700">{turnstileError}</p>}
             {!turnstileToken && <p className="mt-2 text-xs text-slate-500">Complete the spam protection check to submit.</p>}
           </div>
         ) : (
