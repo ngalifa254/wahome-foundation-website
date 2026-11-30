@@ -68,6 +68,17 @@ const DONATION_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const isStaleDonation = (donation: GeneralDonation) => donation.paymentStatus === "pending" &&
   Boolean(donation.createdAt) && Date.now() - Date.parse(donation.createdAt) >= DONATION_STALE_AFTER_MS;
 
+function removeDuplicateVerifiedDonations(donations: GeneralDonation[]): GeneralDonation[] {
+  const seenReceipts = new Set<string>();
+  return donations.filter((donation) => {
+    if (donation.paymentStatus !== "verified" || !donation.paymentReceipt.trim()) return true;
+    const receipt = donation.paymentReceipt.trim().toLowerCase();
+    if (seenReceipts.has(receipt)) return false;
+    seenReceipts.add(receipt);
+    return true;
+  });
+}
+
 interface ListGeneralDonationsResponse {
   donations: GeneralDonation[];
 }
@@ -152,7 +163,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [inquiryLoadError, setInquiryLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<"all" | "verified" | "pending">("all");
-  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "verified" | "pending" | "failed" | "stale">("all");
+  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "verified" | "pending" | "failed" | "stale">("verified");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedParticipant, setSelectedParticipant] = useState<Registration | null>(null);
@@ -255,14 +266,15 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     try {
       const listDonations = httpsCallable<unknown, ListGeneralDonationsResponse>(functions, "listGeneralDonations");
       const response = await listDonations();
-      setDonations(response.data.donations.map((donation) => ({
+      const normalizedDonations = response.data.donations.map((donation) => ({
         ...donation,
         amount: typeof donation.amount === "number" && Number.isFinite(donation.amount) ? donation.amount : 0,
         donorName: typeof donation.donorName === "string" ? donation.donorName : "Anonymous donor",
         donorEmail: typeof donation.donorEmail === "string" ? donation.donorEmail : "",
         paymentReceipt: typeof donation.paymentReceipt === "string" ? donation.paymentReceipt : "",
         paymentReference: typeof donation.paymentReference === "string" ? donation.paymentReference : donation.id,
-      })));
+      }));
+      setDonations(removeDuplicateVerifiedDonations(normalizedDonations));
     } catch (cause) {
       setDonationLoadError(cause instanceof Error ? cause.message : "Could not load general donations.");
     } finally {
@@ -871,7 +883,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">General Donations</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Recent one-time contributions, separate from race tickets and sponsorships. Showing up to 500 records.</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Verified one-time donations are shown first. Pending payment attempts remain saved in Pending for review.</p>
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-slate-500">Verified donations</p>
