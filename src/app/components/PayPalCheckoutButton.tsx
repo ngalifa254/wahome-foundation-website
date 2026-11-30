@@ -22,54 +22,20 @@ declare global {
 
 let paypalSdkLoad: Promise<void> | null = null;
 
-async function resolvePayPalLocale(): Promise<string | undefined> {
-  const browserLocale = navigator.languages?.[0] || navigator.language;
-  const [language = "en", browserCountry] = browserLocale.replace(/_/g, "-").split("-");
-
-  try {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 1500);
-    try {
-      const response = await fetch("/cdn-cgi/trace", {
-        signal: controller.signal,
-        cache: "no-store",
-        credentials: "omit",
-      });
-      if (response.ok) {
-        const trace = await response.text();
-        const detectedCountry = trace.match(/^loc=([A-Z]{2})$/m)?.[1];
-        if (detectedCountry) return `${language}-${detectedCountry}`;
-      }
-    } finally {
-      window.clearTimeout(timeout);
-    }
-  } catch {
-    // If country lookup is unavailable, use the browser's regional locale.
-  }
-
-  return browserCountry ? `${language}-${browserCountry.toUpperCase()}` : undefined;
-}
-
-function loadPayPalSdk(clientId: string, locale?: string): Promise<void> {
+function loadPayPalSdk(clientId: string): Promise<void> {
   if (window.paypal) return Promise.resolve();
   if (paypalSdkLoad) return paypalSdkLoad;
 
   const sdkLoad = new Promise<void>((resolve, reject) => {
     const existing = document.getElementById("paypal-checkout-sdk") as HTMLScriptElement | null;
-    const script = existing || document.createElement("script");
+    existing?.remove();
+    const script = document.createElement("script");
     script.id = "paypal-checkout-sdk";
-    const params = new URLSearchParams({
-      "client-id": clientId,
-      currency: "USD",
-      intent: "capture",
-      components: "buttons",
-    });
-    if (locale) params.set("locale", locale);
-    script.src = `https://www.paypal.com/sdk/js?${params.toString()}`;
+    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(clientId)}&currency=USD&intent=capture&components=buttons`;
     script.async = true;
     script.onload = () => window.paypal ? resolve() : reject(new Error("PayPal checkout did not load."));
     script.onerror = () => reject(new Error("PayPal checkout could not load."));
-    if (!existing) document.body.appendChild(script);
+    document.body.appendChild(script);
   });
   const cachedSdkLoad = sdkLoad.catch((error: unknown) => {
     paypalSdkLoad = null;
@@ -129,7 +95,7 @@ export default function PayPalCheckoutButton({
       requestAnimationFrame(scrollToCheckout);
     });
     resizeObserver?.observe(container);
-    void resolvePayPalLocale().then((locale) => loadPayPalSdk(clientId, locale)).then(() => {
+    void loadPayPalSdk(clientId).then(() => {
       if (!active || !container || !window.paypal) return;
       setLoading(false);
       return window.paypal.Buttons({
