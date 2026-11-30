@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useRef, useState, type RefObject} from "react";
 
 interface PayPalButtonData {
   orderID: string;
@@ -6,6 +6,7 @@ interface PayPalButtonData {
 
 interface PayPalButtonOptions {
   createOrder: () => Promise<string>;
+  onClick?: () => void;
   onApprove: (data: PayPalButtonData) => Promise<void>;
   onError: (error: unknown) => void;
   style: {layout: "vertical"; shape: "rect"; label: "paypal"; tagline: false};
@@ -47,10 +48,12 @@ export default function PayPalCheckoutButton({
   createOrder,
   onApprove,
   onError,
+  scrollContainerRef,
 }: {
   createOrder: () => Promise<string>;
   onApprove: (data: PayPalButtonData) => Promise<void>;
   onError: (error: unknown) => void;
+  scrollContainerRef?: RefObject<HTMLFormElement | null>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({createOrder, onApprove, onError});
@@ -59,6 +62,8 @@ export default function PayPalCheckoutButton({
   const createOrderInFlightRef = useRef<Promise<string> | null>(null);
   const approvalInFlightRef = useRef<Promise<void> | null>(null);
   const completedOrderRef = useRef<string | null>(null);
+  const pendingAutoScrollRef = useRef(false);
+  const autoScrollTimeoutRef = useRef<number | null>(null);
   const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID;
 
   useEffect(() => {
@@ -73,10 +78,36 @@ export default function PayPalCheckoutButton({
 
     let active = true;
     const container = containerRef.current;
+    const scrollToCheckout = () => {
+      const scrollContainer = scrollContainerRef?.current;
+      if (scrollContainer) {
+        scrollContainer.scrollTo({top: scrollContainer.scrollHeight, behavior: "smooth"});
+      }
+    };
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (!pendingAutoScrollRef.current) return;
+      pendingAutoScrollRef.current = false;
+      if (autoScrollTimeoutRef.current !== null) {
+        window.clearTimeout(autoScrollTimeoutRef.current);
+        autoScrollTimeoutRef.current = null;
+      }
+      requestAnimationFrame(scrollToCheckout);
+    });
+    resizeObserver?.observe(container);
     void loadPayPalSdk(clientId).then(() => {
       if (!active || !container || !window.paypal) return;
       setLoading(false);
       return window.paypal.Buttons({
+        onClick: () => {
+          pendingAutoScrollRef.current = true;
+          requestAnimationFrame(scrollToCheckout);
+          if (autoScrollTimeoutRef.current !== null) window.clearTimeout(autoScrollTimeoutRef.current);
+          autoScrollTimeoutRef.current = window.setTimeout(() => {
+            if (pendingAutoScrollRef.current) scrollToCheckout();
+            pendingAutoScrollRef.current = false;
+            autoScrollTimeoutRef.current = null;
+          }, 1500);
+        },
         createOrder: () => {
           if (createOrderInFlightRef.current) return createOrderInFlightRef.current;
           setProcessing(true);
@@ -116,9 +147,12 @@ export default function PayPalCheckoutButton({
 
     return () => {
       active = false;
+      resizeObserver?.disconnect();
+      if (autoScrollTimeoutRef.current !== null) window.clearTimeout(autoScrollTimeoutRef.current);
+      autoScrollTimeoutRef.current = null;
       container.innerHTML = "";
     };
-  }, [clientId]);
+  }, [clientId, scrollContainerRef]);
 
   if (!clientId) return <p className="text-sm text-red-700">PayPal checkout is not configured yet.</p>;
   return <div aria-busy={processing}>

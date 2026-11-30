@@ -75,6 +75,7 @@ import {
   Instagram,
   Youtube,
   CheckCircle,
+  Loader2,
   FileText,
   PlayCircle,
   ExternalLink,
@@ -234,10 +235,12 @@ function DonateModal({
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [isCapturingDonation, setIsCapturingDonation] = useState(false);
   const [donationReceipt, setDonationReceipt] = useState("");
   const [paymentError, setPaymentError] = useState("");
   const donationIdRef = useRef<string | null>(null);
   const donationAttemptIdRef = useRef<string | null>(null);
+  const donationFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     if (isOpen && initialAmount) setAmount(String(initialAmount));
@@ -258,13 +261,22 @@ function DonateModal({
 
   const handleDonationApproval = useCallback(async ({orderID}: {orderID: string}) => {
     if (!functions || !donationIdRef.current) throw new Error("We could not match this PayPal payment to the donation.");
+    setIsCapturingDonation(true);
+    setPaymentError("");
     const captureDonation = httpsCallable<
       {donationId: string; orderId: string},
       {paymentStatus: "verified"; receipt: string}
     >(functions, "captureDonationPayPalOrder");
-    const result = await captureDonation({donationId: donationIdRef.current, orderId: orderID});
-    setDonationReceipt(result.data.receipt);
-    setSubmitted(true);
+    try {
+      const result = await captureDonation({donationId: donationIdRef.current, orderId: orderID});
+      setDonationReceipt(result.data.receipt);
+      setSubmitted(true);
+    } catch (cause) {
+      setPaymentError(cause instanceof Error ? cause.message : "PayPal could not confirm the donation. Please try again.");
+      throw cause;
+    } finally {
+      setIsCapturingDonation(false);
+    }
   }, []);
 
   const handleDonationError = useCallback((cause: unknown) => {
@@ -302,7 +314,8 @@ function DonateModal({
           <button
             type="button"
             onClick={closeDonationModal}
-            className="support-modal-close flex items-center justify-center transition-colors"
+            disabled={isCapturingDonation}
+            className="support-modal-close flex items-center justify-center transition-colors disabled:opacity-50"
           >
             ✕
           </button>
@@ -328,8 +341,14 @@ function DonateModal({
               Close Window
             </button>
           </div>
+        ) : isCapturingDonation ? (
+          <div className="p-10 text-center space-y-4" role="status" aria-live="polite">
+            <Loader2 className="w-10 h-10 mx-auto animate-spin text-[#2C6E9E]" aria-hidden="true" />
+            <h3 className="text-xl font-bold text-[#1F3A52]">Confirming your donation</h3>
+            <p className="text-sm text-[#5B6670]">Please wait while PayPal confirms your payment.</p>
+          </div>
         ) : (
-          <form className="p-6 md:p-8 space-y-8 max-h-[80vh] overflow-y-auto" onSubmit={(event) => event.preventDefault()}>
+          <form ref={donationFormRef} className="p-6 md:p-8 space-y-8 max-h-[80vh] overflow-y-auto" onSubmit={(event) => event.preventDefault()}>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-bold text-lg text-[#1F3A52]">
@@ -431,7 +450,12 @@ function DonateModal({
             </div>
 
             {paymentError && <p className="text-sm text-red-700" role="alert">{paymentError}</p>}
-            <PayPalCheckoutButton createOrder={handleCreateDonationOrder} onApprove={handleDonationApproval} onError={handleDonationError} />
+            <PayPalCheckoutButton
+              createOrder={handleCreateDonationOrder}
+              onApprove={handleDonationApproval}
+              onError={handleDonationError}
+              scrollContainerRef={donationFormRef}
+            />
           </form>
         )}
       </div>
