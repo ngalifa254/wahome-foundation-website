@@ -8,7 +8,25 @@
     ],
     "headers": [
       {
-        "source": "index.html",
+        "source": "**",
+        "headers": [
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=31536000"
+          }
+        ]
+      },
+      {
+        "source": "/",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, max-age=0, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "**/index.html",
         "headers": [
           {
             "key": "Cache-Control",
@@ -60,7 +78,15 @@
       { "regex": "^/testimonial(?:/.*)?/?$", "destination": "/mentorship", "type": 301 },
       { "regex": "^/portfolio(?:/.*)?/?$", "destination": "/about", "type": 301 },
       { "regex": "^/portfolio_category(?:/.*)?/?$", "destination": "/about", "type": 301 },
-      { "regex": "^/tag(?:/.*)?/?$", "destination": "/", "type": 301 }
+      { "regex": "^/tag(?:/.*)?/?$", "destination": "/", "type": 301 },
+      { "regex": "^/sponsor-a-child/?$", "destination": "/", "type": 301 },
+      { "regex": "^/wp-content(?:/.*)?$", "destination": "/", "type": 301 },
+      { "regex": "^/wp-includes(?:/.*)?$", "destination": "/", "type": 301 },
+      { "regex": "^/wp-admin(?:/.*)?$", "destination": "/", "type": 301 },
+      { "regex": "^/wp-json(?:/.*)?$", "destination": "/", "type": 301 },
+      { "regex": "^/(?:wp-login|wp-cron|xmlrpc)\\.php$", "destination": "/", "type": 301 },
+      { "regex": "^/(?:comments/)?feed/?$", "destination": "/", "type": 301 },
+      { "regex": "^/(?:page|post|post-archive|cause|service|team|testimonial|portfolio)-sitemap\\.xml$", "destination": "/sitemap.xml", "type": 301 }
     ],
     "rewrites": [
       {
