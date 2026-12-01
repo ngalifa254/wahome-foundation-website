@@ -238,7 +238,7 @@ function DonateModal({
   const [isCapturingDonation, setIsCapturingDonation] = useState(false);
   const [donationReceipt, setDonationReceipt] = useState("");
   const [paymentError, setPaymentError] = useState("");
-  const donationIdRef = useRef<string | null>(null);
+  const donationAttemptRecordIdRef = useRef<string | null>(null);
   const donationAttemptIdRef = useRef<string | null>(null);
   const donationFormRef = useRef<HTMLFormElement>(null);
 
@@ -251,24 +251,24 @@ function DonateModal({
     setPaymentError("");
     const startDonation = httpsCallable<
       {amount: number; firstName: string; lastName: string; email: string; attemptId: string},
-      {donationId: string; orderId: string}
+      {attemptId: string; donationId: string; orderId: string}
     >(functions, "startDonationPayPalOrder");
     donationAttemptIdRef.current ??= crypto.randomUUID();
     const result = await startDonation({amount: Number(amount), firstName, lastName, email, attemptId: donationAttemptIdRef.current});
-    donationIdRef.current = result.data.donationId;
+    donationAttemptRecordIdRef.current = result.data.attemptId || result.data.donationId;
     return result.data.orderId;
   }, [amount, email, firstName, lastName]);
 
   const handleDonationApproval = useCallback(async ({orderID}: {orderID: string}) => {
-    if (!functions || !donationIdRef.current) throw new Error("We could not match this PayPal payment to the donation.");
+    if (!functions || !donationAttemptRecordIdRef.current) throw new Error("We could not match this PayPal payment to the donation attempt.");
     setIsCapturingDonation(true);
     setPaymentError("");
     const captureDonation = httpsCallable<
-      {donationId: string; orderId: string},
+      {attemptId: string; orderId: string},
       {paymentStatus: "verified"; receipt: string}
     >(functions, "captureDonationPayPalOrder");
     try {
-      const result = await captureDonation({donationId: donationIdRef.current, orderId: orderID});
+      const result = await captureDonation({attemptId: donationAttemptRecordIdRef.current, orderId: orderID});
       setDonationReceipt(result.data.receipt);
       setSubmitted(true);
     } catch (cause) {
@@ -285,7 +285,7 @@ function DonateModal({
 
   const closeDonationModal = () => {
     donationAttemptIdRef.current = null;
-    donationIdRef.current = null;
+    donationAttemptRecordIdRef.current = null;
     if (submitted) {
       setSubmitted(false);
       setDonationReceipt("");

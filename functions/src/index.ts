@@ -1,6 +1,6 @@
 /* eslint-disable max-len */
 import {getApps, initializeApp} from "firebase-admin/app";
-import {FieldValue, getFirestore} from "firebase-admin/firestore";
+import {FieldValue, getFirestore, type DocumentReference} from "firebase-admin/firestore";
 import {randomBytes, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
@@ -23,6 +23,86 @@ const db = getFirestore(app);
 const registrationFeeKes = 1000;
 const registrationFeeUsd = "8.00";
 const donationCurrency = "USD";
+
+/**
+ * Produces a stable donation document ID from a PayPal capture ID.
+ * @param {string} captureId Verified PayPal capture ID.
+ * @return {string} The canonical donation document ID.
+ */
+function getVerifiedDonationId(captureId: string): string {
+  return `paypal_${captureId}`;
+}
+
+/**
+ * Creates one confirmed donation and marks its checkout attempt complete.
+ * @param {DocumentReference} sourceRef New attempt or legacy pending donation.
+ * @param {string} captureId Verified PayPal capture ID.
+ * @param {string} orderId PayPal order ID associated with the capture.
+ * @param {boolean} legacyDonation Whether the source is a legacy donation row.
+ * @return {Promise<string>} The verified receipt ID.
+ */
+async function finalizeDonationAttempt(
+  sourceRef: DocumentReference,
+  captureId: string,
+  orderId: string,
+  legacyDonation = false,
+): Promise<string> {
+  const donationRef = db.collection("donations").doc(getVerifiedDonationId(captureId));
+  return db.runTransaction(async (transaction) => {
+    const [sourceSnapshot, donationSnapshot] = await Promise.all([
+      transaction.get(sourceRef),
+      transaction.get(donationRef),
+    ]);
+    if (!sourceSnapshot.exists) throw new HttpsError("not-found", "We could not find this donation attempt.");
+    const source = sourceSnapshot.data() || {};
+    if (source.paymentStatus === "verified" && typeof source.paymentReceipt === "string") {
+      return source.paymentReceipt;
+    }
+    const amount = typeof source.amount === "number" ? source.amount : 0;
+    const resolvedOrderId = orderId || (typeof source.paypalOrderId === "string" ? source.paypalOrderId : "");
+    if (amount <= 0 || source.currency !== donationCurrency) {
+      throw new HttpsError("failed-precondition", "The donation amount or currency does not match.");
+    }
+    if (donationSnapshot.exists) {
+      const existing = donationSnapshot.data() || {};
+      if (existing.paymentReceipt !== captureId || existing.amount !== amount || existing.currency !== donationCurrency) {
+        throw new HttpsError("already-exists", "This PayPal capture is already linked to a different donation.");
+      }
+    } else {
+      transaction.create(donationRef, {
+        provider: "paypal",
+        paymentStatus: "verified",
+        paymentReference: captureId,
+        paymentReceipt: captureId,
+        paypalOrderId: resolvedOrderId,
+        sourceAttemptId: sourceRef.id,
+        donorName: typeof source.donorName === "string" ? source.donorName : "Anonymous donor",
+        donorEmail: typeof source.donorEmail === "string" ? source.donorEmail : null,
+        amount,
+        currency: donationCurrency,
+        givingFrequency: "One time",
+        createdAt: FieldValue.serverTimestamp(),
+        paidAt: FieldValue.serverTimestamp(),
+      });
+    }
+    if (legacyDonation) {
+      transaction.update(sourceRef, {
+        paymentStatus: "migrated",
+        paymentReceipt: captureId,
+        migratedDonationId: donationRef.id,
+        migratedAt: FieldValue.serverTimestamp(),
+      });
+    } else {
+      transaction.update(sourceRef, {
+        paymentStatus: "verified",
+        paymentReceipt: captureId,
+        donationId: donationRef.id,
+        paidAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return captureId;
+  });
+}
 
 type TurnstileResult = {
   success?: boolean;
@@ -295,31 +375,31 @@ export const startDonationPayPalOrder = onCall({
     throw new HttpsError("invalid-argument", "Enter a donation amount between $1 and $10,000.");
   }
   const roundedAmount = Math.round(amount * 100) / 100;
-  const donationRef = db.collection("donations").doc(`don_${attemptId}`);
+  const attemptRef = db.collection("donationAttempts").doc(attemptId);
   const donationAmount = roundedAmount.toFixed(2);
   const displayName = `${firstName} ${lastName}`.trim();
   const existingOrderId = await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(donationRef);
+    const snapshot = await transaction.get(attemptRef);
     const existing = snapshot.data();
     if (snapshot.exists) {
       if (existing?.provider !== "paypal" || existing.amount !== roundedAmount ||
         existing.currency !== donationCurrency || existing.donorName !== displayName ||
         (existing.donorEmail || "") !== (email || "")) {
-        throw new HttpsError("already-exists", "This donation attempt was already used with different details. Start a new donation.");
+        throw new HttpsError("already-exists", "This checkout attempt was already used with different details. Start a new donation.");
       }
-      if (existing.paymentStatus === "verified") {
+      if (existing.paymentStatus === "verified" || existing.donationId) {
         throw new HttpsError("already-exists", "This donation has already been completed.");
       }
       if (typeof existing.paypalOrderId === "string" && existing.paypalOrderId) {
         return existing.paypalOrderId;
       }
-      transaction.update(donationRef, {paymentStatus: "pending", paymentError: FieldValue.delete()});
+      transaction.update(attemptRef, {paymentStatus: "pending", paymentError: FieldValue.delete()});
       return "";
     }
-    transaction.create(donationRef, {
+    transaction.create(attemptRef, {
       provider: "paypal",
       paymentStatus: "pending",
-      paymentReference: donationRef.id,
+      paymentReference: attemptRef.id,
       checkoutAttemptId: attemptId,
       amount: roundedAmount,
       currency: donationCurrency,
@@ -330,7 +410,7 @@ export const startDonationPayPalOrder = onCall({
     });
     return "";
   });
-  if (existingOrderId) return {donationId: donationRef.id, orderId: existingOrderId};
+  if (existingOrderId) return {attemptId: attemptRef.id, donationId: attemptRef.id, orderId: existingOrderId};
 
   try {
     const order = await createPayPalOrder({
@@ -338,30 +418,30 @@ export const startDonationPayPalOrder = onCall({
       clientSecret: paypalClientSecret.value(),
       amount: donationAmount,
       currency: donationCurrency,
-      reference: donationRef.id,
+      reference: attemptRef.id,
       description: "Donation to Wahome Foundation",
       requestId: attemptId,
       landingPage: "GUEST_CHECKOUT",
       shippingPreference: "NO_SHIPPING",
     }, paypalMode.value());
     await db.runTransaction(async (transaction) => {
-      const snapshot = await transaction.get(donationRef);
+      const snapshot = await transaction.get(attemptRef);
       const existing = snapshot.data();
       if (!snapshot.exists || existing?.provider !== "paypal") {
-        throw new HttpsError("not-found", "We could not save this donation. Please contact the foundation before retrying.");
+        throw new HttpsError("not-found", "We could not save this checkout attempt. Please contact the foundation before retrying.");
       }
-      if (existing.paymentStatus === "verified") return;
+      if (existing.paymentStatus === "verified" || existing.donationId) return;
       if (existing.paypalOrderId && existing.paypalOrderId !== order.id) {
-        throw new HttpsError("already-exists", "A different PayPal order is already attached to this donation.");
+        throw new HttpsError("already-exists", "A different PayPal order is already attached to this checkout attempt.");
       }
-      transaction.update(donationRef, {paypalOrderId: order.id, paymentStatus: "pending", paymentStartedAt: FieldValue.serverTimestamp()});
+      transaction.update(attemptRef, {paypalOrderId: order.id, paymentStatus: "pending", paymentStartedAt: FieldValue.serverTimestamp()});
     });
-    return {donationId: donationRef.id, orderId: order.id};
+    return {attemptId: attemptRef.id, donationId: attemptRef.id, orderId: order.id};
   } catch (error) {
     await db.runTransaction(async (transaction) => {
-      const snapshot = await transaction.get(donationRef);
+      const snapshot = await transaction.get(attemptRef);
       if (snapshot.exists && !snapshot.data()?.paypalOrderId && snapshot.data()?.paymentStatus !== "verified") {
-        transaction.update(donationRef, {paymentStatus: "failed", paymentError: "checkout_creation_failed"});
+        transaction.update(attemptRef, {paymentStatus: "failed", paymentError: "checkout_creation_failed"});
       }
     });
     console.error("PayPal donation order creation failed", error instanceof Error ? error.message : "unknown error");
@@ -374,16 +454,21 @@ export const captureDonationPayPalOrder = onCall({
   timeoutSeconds: 30,
 }, async (request) => {
   const data = request.data as Record<string, unknown> | null;
-  const donationId = typeof data?.donationId === "string" ? data.donationId.trim() : "";
+  const attemptId = typeof data?.attemptId === "string" ? data.attemptId.trim() :
+    typeof data?.donationId === "string" ? data.donationId.trim() : "";
   const orderId = typeof data?.orderId === "string" ? data.orderId.trim() : "";
-  if (!donationId || !orderId) throw new HttpsError("invalid-argument", "The PayPal donation reference is invalid.");
-  const donationRef = db.collection("donations").doc(donationId);
-  const snapshot = await donationRef.get();
+  if (!attemptId || !orderId) throw new HttpsError("invalid-argument", "The PayPal donation reference is invalid.");
+  const attemptRef = db.collection("donationAttempts").doc(attemptId);
+  const attemptSnapshot = await attemptRef.get();
+  const legacyDonationRef = db.collection("donations").doc(attemptId);
+  const isLegacyDonation = !attemptSnapshot.exists;
+  const sourceRef = isLegacyDonation ? legacyDonationRef : attemptRef;
+  const snapshot = isLegacyDonation ? await legacyDonationRef.get() : attemptSnapshot;
   const donation = snapshot.data();
-  if (!snapshot.exists || donation?.provider !== "paypal") throw new HttpsError("not-found", "We could not find this donation.");
+  if (!snapshot.exists || donation?.provider !== "paypal") throw new HttpsError("not-found", "We could not find this donation attempt.");
   if (donation.paymentStatus === "verified") return {paymentStatus: "verified" as const, receipt: donation.paymentReceipt || orderId};
   if (donation.paypalOrderId !== orderId || donation.currency !== donationCurrency || typeof donation.amount !== "number") {
-    throw new HttpsError("failed-precondition", "The PayPal order does not match this donation.");
+    throw new HttpsError("failed-precondition", "The PayPal order does not match this donation attempt.");
   }
 
   let capturedOrder: PayPalOrderResult | null = null;
@@ -393,7 +478,7 @@ export const captureDonationPayPalOrder = onCall({
       clientSecret: paypalClientSecret.value(),
       amount: donation.amount.toFixed(2),
       currency: donationCurrency,
-      reference: donationId,
+      reference: attemptId,
       description: "Donation to Wahome Foundation",
     }, orderId, paypalMode.value());
   } catch (error) {
@@ -410,19 +495,7 @@ export const captureDonationPayPalOrder = onCall({
   if (!capturedOrder) throw new HttpsError("failed-precondition", "PayPal could not verify the completed donation amount.");
   const capture = capturedOrder.purchase_units?.[0]?.payments?.captures?.[0];
   const receipt = capture?.id || orderId;
-  const finalReceipt = await db.runTransaction(async (transaction) => {
-    const current = await transaction.get(donationRef);
-    if (!current.exists) throw new HttpsError("not-found", "We could not find this donation.");
-    if (current.data()?.paymentStatus === "verified") {
-      return current.data()?.paymentReceipt || receipt;
-    }
-    transaction.update(donationRef, {
-      paymentStatus: "verified",
-      paymentReceipt: receipt,
-      paidAt: FieldValue.serverTimestamp(),
-    });
-    return receipt;
-  });
+  const finalReceipt = await finalizeDonationAttempt(sourceRef, receipt, orderId, isLegacyDonation);
   return {paymentStatus: "verified" as const, receipt: finalReceipt};
 });
 
@@ -441,21 +514,26 @@ export const reconcileDonationPayPalCapture = onCall({
     throw new HttpsError("permission-denied", "Only an administrator can verify a PayPal capture.");
   }
   const data = request.data as Record<string, unknown> | null;
-  const donationId = typeof data?.donationId === "string" ? data.donationId.trim() : "";
+  const attemptId = typeof data?.attemptId === "string" ? data.attemptId.trim() :
+    typeof data?.donationId === "string" ? data.donationId.trim() : "";
   const captureId = typeof data?.captureId === "string" ? data.captureId.trim() : "";
-  if (!donationId || (captureId && !/^[A-Z0-9]{10,24}$/i.test(captureId))) {
+  if (!attemptId || (captureId && !/^[A-Z0-9]{10,24}$/i.test(captureId))) {
     throw new HttpsError("invalid-argument", "The PayPal donation or capture reference is invalid.");
   }
-  const donationRef = db.collection("donations").doc(donationId);
-  const snapshot = await donationRef.get();
+  const attemptRef = db.collection("donationAttempts").doc(attemptId);
+  const attemptSnapshot = await attemptRef.get();
+  const legacyDonationRef = db.collection("donations").doc(attemptId);
+  const isLegacyDonation = !attemptSnapshot.exists;
+  const sourceRef = isLegacyDonation ? legacyDonationRef : attemptRef;
+  const snapshot = isLegacyDonation ? await legacyDonationRef.get() : attemptSnapshot;
   const donation = snapshot.data();
   if (!snapshot.exists || !donation) {
-    throw new HttpsError("not-found", "We could not find this PayPal donation.");
+    throw new HttpsError("not-found", "We could not find this PayPal checkout attempt.");
   }
   const provider = typeof donation.provider === "string" ? donation.provider.toLowerCase() : "";
   const hasPayPalOrder = typeof donation.paypalOrderId === "string" && donation.paypalOrderId.length > 0;
   if (provider !== "paypal" && !hasPayPalOrder) {
-    throw new HttpsError("not-found", "We could not find this PayPal donation.");
+    throw new HttpsError("not-found", "We could not find this PayPal checkout attempt.");
   }
   if (donation.paymentStatus === "verified") {
     return {paymentStatus: "verified" as const, receipt: donation.paymentReceipt || captureId};
@@ -474,7 +552,7 @@ export const reconcileDonationPayPalCapture = onCall({
         clientSecret: paypalClientSecret.value(),
         amount: donation.amount.toFixed(2),
         currency: donationCurrency,
-        reference: donationId,
+        reference: attemptId,
         description: "Donation to Wahome Foundation",
       }, donation.paypalOrderId as string, paypalMode.value());
     } catch (error) {
@@ -489,7 +567,7 @@ export const reconcileDonationPayPalCapture = onCall({
       clientSecret: paypalClientSecret.value(),
       amount: donation.amount.toFixed(2),
       currency: donationCurrency,
-      reference: donationId,
+      reference: attemptId,
       description: "Donation to Wahome Foundation",
     }, resolvedCaptureId, paypalMode.value());
   } catch (error) {
@@ -502,27 +580,14 @@ export const reconcileDonationPayPalCapture = onCall({
         "PayPal could not look up this capture. Please try again.",
     );
   }
-  const matchesDonation = capture.custom_id === donationId ||
+  const matchesDonation = capture.custom_id === attemptId ||
     (typeof donation.paypalOrderId === "string" &&
       capture.supplementary_data?.related_ids?.order_id === donation.paypalOrderId);
   if (capture.status !== "COMPLETED" || capture.amount?.value !== donation.amount.toFixed(2) ||
     capture.amount?.currency_code !== donationCurrency || !matchesDonation) {
     throw new HttpsError("failed-precondition", "This capture does not match the pending donation.");
   }
-  const finalReceipt = await db.runTransaction(async (transaction) => {
-    const current = await transaction.get(donationRef);
-    if (!current.exists) throw new HttpsError("not-found", "We could not find this PayPal donation.");
-    if (current.data()?.paymentStatus === "verified") {
-      return current.data()?.paymentReceipt || capture.id;
-    }
-    transaction.update(donationRef, {
-      provider: "paypal",
-      paymentStatus: "verified",
-      paymentReceipt: capture.id,
-      paidAt: FieldValue.serverTimestamp(),
-    });
-    return capture.id;
-  });
+  const finalReceipt = await finalizeDonationAttempt(sourceRef, capture.id, donation.paypalOrderId || "", isLegacyDonation);
   return {paymentStatus: "verified" as const, receipt: finalReceipt};
 });
 
@@ -710,6 +775,22 @@ export const paypalWebhook = onRequest({
       return;
     }
 
+    let attemptRef = referenceId ? db.collection("donationAttempts").doc(referenceId) : null;
+    let attemptData = attemptRef ? (await attemptRef.get()).data() : undefined;
+    if (!attemptData && orderId) {
+      const attemptMatches = await db.collection("donationAttempts").where("paypalOrderId", "==", orderId).limit(2).get();
+      if (attemptMatches.size === 1) {
+        attemptRef = attemptMatches.docs[0].ref;
+        attemptData = attemptMatches.docs[0].data();
+      }
+    }
+    if (attemptRef && attemptData?.provider === "paypal" && typeof attemptData.amount === "number" &&
+      attemptData.amount.toFixed(2) === amount && attemptData.currency === currency) {
+      await finalizeDonationAttempt(attemptRef, captureId, orderId || "");
+      response.status(200).send("Donation recorded");
+      return;
+    }
+
     let docRef = referenceId ? db.collection("donations").doc(referenceId) : null;
     let docData = docRef ? (await docRef.get()).data() : undefined;
     let isDonation = docData?.provider === "paypal";
@@ -722,12 +803,7 @@ export const paypalWebhook = onRequest({
       }
     }
     if (docRef && isDonation && typeof docData?.amount === "number" && docData.amount.toFixed(2) === amount) {
-      await db.runTransaction(async (transaction) => {
-        const current = await transaction.get(docRef!);
-        if (current.exists && current.data()?.provider === "paypal" && current.data()?.paymentStatus !== "verified") {
-          transaction.update(docRef!, {paymentStatus: "verified", paymentReceipt: captureId, paidAt: FieldValue.serverTimestamp()});
-        }
-      });
+      await finalizeDonationAttempt(docRef, captureId, orderId || docRef.id, true);
       response.status(200).send("Donation updated");
       return;
     }
@@ -945,10 +1021,10 @@ export const listGeneralDonations = onCall(async (request) => {
 
   const snapshot = await db.collection("donations")
     .orderBy("createdAt", "desc")
-    .limit(500)
+    .limit(1000)
     .get();
 
-  const donations = snapshot.docs.map((document) => {
+  const donations = snapshot.docs.filter((document) => document.data().paymentStatus === "verified").slice(0, 500).map((document) => {
     const data = document.data();
     const createdAt = data.createdAt && typeof data.createdAt.toDate === "function" ?
       data.createdAt.toDate().toISOString() : "";
@@ -972,6 +1048,49 @@ export const listGeneralDonations = onCall(async (request) => {
   });
 
   return {donations};
+});
+
+export const listDonationAttempts = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Sign in with an administrator account to view checkout attempts.");
+  }
+  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
+  const role = adminDoc.data()?.role;
+  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
+    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
+  }
+
+  const [attemptSnapshot, legacyDonationSnapshot] = await Promise.all([
+    db.collection("donationAttempts").orderBy("createdAt", "desc").limit(500).get(),
+    db.collection("donations").orderBy("createdAt", "desc").limit(500).get(),
+  ]);
+  const attemptDocuments = [
+    ...attemptSnapshot.docs.filter((document) =>
+      document.data().paymentStatus === "pending" || document.data().paymentStatus === "failed"),
+    ...legacyDonationSnapshot.docs.filter((document) =>
+      document.data().paymentStatus === "pending" || document.data().paymentStatus === "failed"),
+  ];
+  const attempts = attemptDocuments.map((document) => {
+    const data = document.data();
+    const createdAt = data.createdAt && typeof data.createdAt.toDate === "function" ?
+      data.createdAt.toDate().toISOString() : "";
+    return {
+      id: document.id,
+      donorName: typeof data.donorName === "string" && data.donorName.trim() ? data.donorName : "Anonymous donor",
+      donorEmail: typeof data.donorEmail === "string" ? data.donorEmail : "",
+      amount: typeof data.amount === "number" ? data.amount : 0,
+      currency: typeof data.currency === "string" ? data.currency : donationCurrency,
+      paymentStatus: data.paymentStatus === "failed" ? "failed" as const : "pending" as const,
+      paymentProvider: typeof data.provider === "string" && data.provider.toLowerCase() === "paypal" ? "paypal" :
+        typeof data.provider === "string" ? data.provider : "",
+      paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
+      paymentReceipt: typeof data.paymentReceipt === "string" ? data.paymentReceipt : "",
+      paymentReference: typeof data.paymentReference === "string" ? data.paymentReference : document.id,
+      createdAt,
+    };
+  }).sort((left, right) => Date.parse(right.createdAt || "") - Date.parse(left.createdAt || "")).slice(0, 500);
+
+  return {attempts};
 });
 
 const defaultEventSponsors = [

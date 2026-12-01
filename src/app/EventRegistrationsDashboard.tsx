@@ -83,6 +83,10 @@ interface ListGeneralDonationsResponse {
   donations: GeneralDonation[];
 }
 
+interface ListDonationAttemptsResponse {
+  attempts: GeneralDonation[];
+}
+
 interface ListEventSponsorsResponse {
   sponsors: Sponsor[];
 }
@@ -141,6 +145,9 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [donations, setDonations] = useState<GeneralDonation[]>([]);
   const [isLoadingDonations, setIsLoadingDonations] = useState(false);
   const [donationLoadError, setDonationLoadError] = useState("");
+  const [donationAttempts, setDonationAttempts] = useState<GeneralDonation[]>([]);
+  const [isLoadingDonationAttempts, setIsLoadingDonationAttempts] = useState(false);
+  const [donationAttemptsLoadError, setDonationAttemptsLoadError] = useState("");
 
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [isLoadingSponsors, setIsLoadingSponsors] = useState(true);
@@ -163,7 +170,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [inquiryLoadError, setInquiryLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<"all" | "verified" | "pending">("all");
-  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "verified" | "pending" | "failed" | "stale">("verified");
+  const [donationListMode, setDonationListMode] = useState<"donations" | "attempts">("donations");
+  const [activeDonationTab, setActiveDonationTab] = useState<"all" | "pending" | "failed" | "stale">("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedParticipant, setSelectedParticipant] = useState<Registration | null>(null);
@@ -282,6 +290,32 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     }
   }, []);
 
+  const loadDonationAttempts = useCallback(async () => {
+    if (!functions) {
+      setDonationAttemptsLoadError("Donation service is not configured.");
+      setIsLoadingDonationAttempts(false);
+      return;
+    }
+    setIsLoadingDonationAttempts(true);
+    setDonationAttemptsLoadError("");
+    try {
+      const listAttempts = httpsCallable<unknown, ListDonationAttemptsResponse>(functions, "listDonationAttempts");
+      const response = await listAttempts();
+      setDonationAttempts(response.data.attempts.map((attempt) => ({
+        ...attempt,
+        amount: typeof attempt.amount === "number" && Number.isFinite(attempt.amount) ? attempt.amount : 0,
+        donorName: typeof attempt.donorName === "string" ? attempt.donorName : "Anonymous donor",
+        donorEmail: typeof attempt.donorEmail === "string" ? attempt.donorEmail : "",
+        paymentReceipt: typeof attempt.paymentReceipt === "string" ? attempt.paymentReceipt : "",
+        paymentReference: typeof attempt.paymentReference === "string" ? attempt.paymentReference : attempt.id,
+      })));
+    } catch (cause) {
+      setDonationAttemptsLoadError(cause instanceof Error ? cause.message : "Could not load incomplete checkout attempts.");
+    } finally {
+      setIsLoadingDonationAttempts(false);
+    }
+  }, []);
+
   const reconcilePayPalPayment = async (
     kind: "donation" | "registration",
     id: string,
@@ -294,11 +328,12 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     try {
       if (kind === "donation") {
         const capture = httpsCallable<
-          {donationId: string; orderId: string},
+          {attemptId: string; orderId: string},
           {paymentStatus: "verified"; receipt: string}
         >(functions, "captureDonationPayPalOrder");
-        await capture({donationId: id, orderId});
+        await capture({attemptId: id, orderId});
         await loadDonations();
+        await loadDonationAttempts();
       } else {
         const capture = httpsCallable<
           {registrationId: string; orderId: string},
@@ -332,11 +367,12 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     try {
       if (kind === "donation") {
         const reconcile = httpsCallable<
-          {donationId: string; captureId: string},
+          {attemptId: string; captureId: string},
           {paymentStatus: "verified"; receipt: string}
         >(functions, "reconcileDonationPayPalCapture");
-        await reconcile({donationId: id, captureId});
+        await reconcile({attemptId: id, captureId});
         await loadDonations();
+        await loadDonationAttempts();
       } else {
         const reconcile = httpsCallable<
           {registrationId: string; captureId: string},
@@ -367,12 +403,15 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
   useEffect(() => {
     const refreshActivePayments = () => {
-      if (activeView === "donations") void loadDonations();
+      if (activeView === "donations") {
+        void loadDonations();
+        void loadDonationAttempts();
+      }
       if (activeView === "registrations") void loadRegistrations();
     };
     const timer = window.setInterval(refreshActivePayments, 20000);
     return () => window.clearInterval(timer);
-  }, [activeView, loadDonations, loadRegistrations]);
+  }, [activeView, loadDonationAttempts, loadDonations, loadRegistrations]);
 
   const EVENT_CAPACITY = 500;
   const verifiedCount = registrations.filter(r => r.paymentStatus === 'verified').length;
@@ -477,6 +516,15 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       item.donorEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.paymentReceipt.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.paymentReference.toLowerCase().includes(searchTerm.toLowerCase());
+    return matchesSearch;
+  });
+  const filteredDonationAttempts = donationAttempts.filter((item) => {
+    const matchesSearch =
+      item.donorName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.donorEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.paymentReceipt.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.paymentReference.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.paypalOrderId.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesTab = activeDonationTab === "all" || (activeDonationTab === "stale" ? isStaleDonation(item) :
       activeDonationTab === "pending" ? item.paymentStatus === "pending" && !isStaleDonation(item) : item.paymentStatus === activeDonationTab);
     return matchesSearch && matchesTab;
@@ -486,9 +534,13 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     return [item.contactName, item.organization, item.contactEmail, item.contactPhone, item.supportMessage, item.status]
       .some((value) => value.toLowerCase().includes(query));
   });
-  const verifiedDonationCount = donations.filter((donation) => donation.paymentStatus === "verified").length;
-  const pendingDonationCount = donations.filter((donation) => donation.paymentStatus === "pending" && !isStaleDonation(donation)).length;
-  const staleDonationCount = donations.filter(isStaleDonation).length;
+  const verifiedDonationCount = donations.length;
+  const donationAttemptCount = donationAttempts.length;
+  const pendingDonationCount = donationAttempts.filter((donation) => donation.paymentStatus === "pending" && !isStaleDonation(donation)).length;
+  const staleDonationCount = donationAttempts.filter(isStaleDonation).length;
+  const visibleDonationRows = donationListMode === "donations" ? filteredDonations : filteredDonationAttempts;
+  const isLoadingDonationList = donationListMode === "donations" ? isLoadingDonations : isLoadingDonationAttempts;
+  const donationListError = donationListMode === "donations" ? donationLoadError : donationAttemptsLoadError;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 font-sans antialiased">
@@ -557,6 +609,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                   onClick={() => {
                     setActiveView("donations");
                     void loadDonations();
+                    void loadDonationAttempts();
                   }}
                   className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
                     activeView === "donations"
@@ -572,6 +625,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
               <button
                 onClick={() => {
                   const donationExport = activeView === "donations";
+                  const attemptExport = donationExport && donationListMode === "attempts";
                   const inquiryExport = activeView === "inquiries";
                   const headers = inquiryExport
                     ? ["Contact Name", "Organization", "Email", "Phone", "Support Message", "Status", "Submitted At"]
@@ -581,14 +635,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                   const rows = inquiryExport
                     ? sponsorInquiries.map((inquiry) => [inquiry.contactName, inquiry.organization, inquiry.contactEmail, inquiry.contactPhone, inquiry.supportMessage, inquiry.status, inquiry.submittedAt])
                     : donationExport
-                      ? donations.map((donation) => [donation.donorName, donation.donorEmail, (typeof donation.amount === "number" ? donation.amount : 0).toFixed(2), donation.currency, donation.paymentProvider, donation.paymentReceipt, donation.paymentReference, donation.paymentStatus, donation.createdAt])
+                      ? (attemptExport ? donationAttempts : donations).map((donation) => [donation.donorName, donation.donorEmail, (typeof donation.amount === "number" ? donation.amount : 0).toFixed(2), donation.currency, donation.paymentProvider, donation.paymentReceipt, donation.paymentReference, donation.paymentStatus, donation.createdAt])
                       : registrations.map((registration) => [registration.fullName, registration.age, registration.gender || "", registration.email, registration.phone, registration.category, registration.registrationTier, registration.feeKes, registration.beneficiarySchoolName, registration.schoolRepresentativeName, registration.paymentMethod || "", registration.paymentReceipt || "", registration.paymentStatus]);
                   const escapeCsv = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
                   const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n");
                   const encodedUri = encodeURI(csvContent);
                   const link = document.createElement("a");
                   link.setAttribute("href", encodedUri);
-                  link.setAttribute("download", inquiryExport ? "sponsor_enquiries.csv" : donationExport ? "general_donations.csv" : "miles_for_minds_ledger.csv");
+                  link.setAttribute("download", inquiryExport ? "sponsor_enquiries.csv" : donationExport ? attemptExport ? "donation_checkout_attempts.csv" : "general_donations.csv" : "miles_for_minds_ledger.csv");
                   document.body.appendChild(link);
                   link.click();
                   link.remove();
@@ -601,16 +655,18 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
               <button
                 type="button"
                 onClick={() => {
-                  if (activeView === "donations") void loadDonations();
-                  else if (activeView === "registrations") void loadRegistrations();
+                  if (activeView === "donations") {
+                    void loadDonations();
+                    void loadDonationAttempts();
+                  } else if (activeView === "registrations") void loadRegistrations();
                   else if (activeView === "sponsors") void loadSponsors();
                   else void loadSponsorInquiries();
                 }}
-                disabled={activeView === "donations" ? isLoadingDonations : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries}
+                disabled={activeView === "donations" ? isLoadingDonations || isLoadingDonationAttempts : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries}
                 className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
                 title={activeView === "donations" ? "Refresh general donations" : activeView === "registrations" ? "Refresh participant registrations" : activeView === "sponsors" ? "Refresh event sponsors" : "Refresh sponsor enquiries"}
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${(activeView === "donations" ? isLoadingDonations : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries) ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${(activeView === "donations" ? isLoadingDonations || isLoadingDonationAttempts : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries) ? "animate-spin" : ""}`} />
                 Refresh
               </button>
             </div>
@@ -883,28 +939,26 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">General Donations</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Verified one-time donations are shown first. Pending payment attempts remain saved in Pending for review.</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Only PayPal-confirmed payments count as donations. Unfinished checkouts are tracked separately.</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs text-slate-500">Verified donations</p>
-                  <p className="text-lg font-bold text-slate-900">{verifiedDonationCount} of {donations.length}</p>
-                  <p className="text-[11px] text-slate-400">Pending: {pendingDonationCount}</p>
-                  <p className="text-[11px] text-slate-400">Stale pending: {staleDonationCount}</p>
+                  <p className="text-xs text-slate-500">Confirmed donations</p>
+                  <p className="text-lg font-bold text-slate-900">{verifiedDonationCount}</p>
+                  <p className="text-[11px] text-slate-400">Incomplete checkouts: {donationAttemptCount}</p>
                 </div>
               </div>
 
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl w-fit">
-                  {(["all", "verified", "pending", "stale", "failed"] as const).map((status) => (
+                  {(["donations", "attempts"] as const).map((mode) => (
                     <button
-                      key={status}
-                      onClick={() => setActiveDonationTab(status)}
+                      key={mode}
+                      onClick={() => setDonationListMode(mode)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
-                        activeDonationTab === status ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                        donationListMode === mode ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
                       }`}
                     >
-                      {status === "all" ? `All (${donations.length})` : status === "stale" ? `Stale (${staleDonationCount})` :
-                        `${status} (${donations.filter((donation) => donation.paymentStatus === status && (status !== "pending" || !isStaleDonation(donation))).length})`}
+                      {mode === "donations" ? `Verified donations (${verifiedDonationCount})` : `Checkout attempts (${donationAttemptCount})`}
                     </button>
                   ))}
                 </div>
@@ -919,22 +973,38 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                   />
                 </div>
               </div>
+              {donationListMode === "attempts" && (
+                <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl w-fit">
+                  {(["all", "pending", "stale", "failed"] as const).map((status) => (
+                    <button
+                      key={status}
+                      onClick={() => setActiveDonationTab(status)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                        activeDonationTab === status ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {status === "all" ? `All (${donationAttemptCount})` : status === "stale" ? `Stale (${staleDonationCount})` :
+                        `${status} (${donationAttempts.filter((attempt) => attempt.paymentStatus === status && (status !== "pending" || !isStaleDonation(attempt))).length})`}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="mt-6 flex flex-col gap-3">
-              {isLoadingDonations ? (
+              {isLoadingDonationList ? (
                 <div className="py-16 text-center text-slate-500">Loading general donations…</div>
-              ) : donationLoadError ? (
+              ) : donationListError ? (
                 <div role="alert" className="py-10 text-center text-red-700 bg-red-50 rounded-xl border border-red-100">
-                  <p>{donationLoadError}</p>
+                  <p>{donationListError}</p>
                   <p className="mt-1 text-xs text-red-600">Check that this signed-in account has a staff or superadmin record.</p>
                 </div>
-              ) : filteredDonations.length === 0 ? (
+              ) : visibleDonationRows.length === 0 ? (
                 <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  No general donations found for this filter.
+                  {donationListMode === "donations" ? "No verified donations found." : "No incomplete checkout attempts found for this filter."}
                 </div>
               ) : (
-                filteredDonations.map((donation) => (
+                visibleDonationRows.map((donation) => (
                   <div key={donation.id} className="bg-slate-50 hover:bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition shadow-xs">
                     <div className="flex items-start gap-3.5">
                       <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 border border-rose-100 flex items-center justify-center shrink-0">
@@ -943,7 +1013,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm font-semibold text-slate-900">{donation.donorName}</h3>
-                          <span className="bg-slate-200 text-slate-700 text-[10px] font-medium px-2 py-0.5 rounded">General</span>
+                          <span className="bg-slate-200 text-slate-700 text-[10px] font-medium px-2 py-0.5 rounded">{donationListMode === "donations" ? "General donation" : "Checkout attempt"}</span>
                         </div>
                         <p className="text-xs text-slate-500 mt-1">{donation.donorEmail || "Email not provided"}</p>
                         <p className="text-[11px] text-slate-400 mt-1">{donation.createdAt ? new Date(donation.createdAt).toLocaleString() : "Date unavailable"}</p>
@@ -966,7 +1036,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                             isStaleDonation(donation) ? "Stale pending" : "Pending"}
                         </span>
                       </div>
-                      {donation.paymentStatus === "pending" && (
+                      {donationListMode === "attempts" && donation.paymentStatus === "pending" && donation.paypalOrderId && (
                         <div className="flex w-full flex-wrap items-center justify-end gap-2">
                           <input
                             aria-label={`PayPal capture ID for ${donation.donorName}`}
