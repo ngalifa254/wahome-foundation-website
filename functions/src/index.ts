@@ -1050,49 +1050,6 @@ export const listGeneralDonations = onCall(async (request) => {
   return {donations};
 });
 
-export const listDonationAttempts = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account to view checkout attempts.");
-  }
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
-  }
-
-  const [attemptSnapshot, legacyDonationSnapshot] = await Promise.all([
-    db.collection("donationAttempts").orderBy("createdAt", "desc").limit(500).get(),
-    db.collection("donations").orderBy("createdAt", "desc").limit(500).get(),
-  ]);
-  const attemptDocuments = [
-    ...attemptSnapshot.docs.filter((document) =>
-      document.data().paymentStatus === "pending" || document.data().paymentStatus === "failed"),
-    ...legacyDonationSnapshot.docs.filter((document) =>
-      document.data().paymentStatus === "pending" || document.data().paymentStatus === "failed"),
-  ];
-  const attempts = attemptDocuments.map((document) => {
-    const data = document.data();
-    const createdAt = data.createdAt && typeof data.createdAt.toDate === "function" ?
-      data.createdAt.toDate().toISOString() : "";
-    return {
-      id: document.id,
-      donorName: typeof data.donorName === "string" && data.donorName.trim() ? data.donorName : "Anonymous donor",
-      donorEmail: typeof data.donorEmail === "string" ? data.donorEmail : "",
-      amount: typeof data.amount === "number" ? data.amount : 0,
-      currency: typeof data.currency === "string" ? data.currency : donationCurrency,
-      paymentStatus: data.paymentStatus === "failed" ? "failed" as const : "pending" as const,
-      paymentProvider: typeof data.provider === "string" && data.provider.toLowerCase() === "paypal" ? "paypal" :
-        typeof data.provider === "string" ? data.provider : "",
-      paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
-      paymentReceipt: typeof data.paymentReceipt === "string" ? data.paymentReceipt : "",
-      paymentReference: typeof data.paymentReference === "string" ? data.paymentReference : document.id,
-      createdAt,
-    };
-  }).sort((left, right) => Date.parse(right.createdAt || "") - Date.parse(left.createdAt || "")).slice(0, 500);
-
-  return {attempts};
-});
-
 const defaultEventSponsors = [
   {
     id: "SP-01",
