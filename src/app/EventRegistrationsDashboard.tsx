@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { sendPasswordResetEmail } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase";
+import { auth } from "../lib/adminAuth";
 import { 
   Users, 
   Search, 
@@ -22,7 +24,8 @@ import {
   X,
   PieChart,
   LogOut,
-  RefreshCw
+  RefreshCw,
+  UserPlus
 } from "lucide-react";
 
 export interface Registration {
@@ -48,6 +51,18 @@ export interface Registration {
 
 interface ListRegistrationsResponse {
   registrations: Registration[];
+}
+
+interface AdminUserManagementAccessResponse {
+  canManageUsers: boolean;
+  canCreateSuperadmin: boolean;
+}
+
+interface CreateAdminUserResponse {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: "staff" | "superadmin";
 }
 
 export interface GeneralDonation {
@@ -165,6 +180,17 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [reconcilingPayment, setReconcilingPayment] = useState("");
   const [paymentRecoveryError, setPaymentRecoveryError] = useState("");
   const [paypalCaptureIds, setPaypalCaptureIds] = useState<Record<string, string>>({});
+  const [canManageUsers, setCanManageUsers] = useState(false);
+  const [canCreateSuperadmin, setCanCreateSuperadmin] = useState(false);
+  const [isAddUserOpen, setIsAddUserOpen] = useState(false);
+  const [newAdminName, setNewAdminName] = useState("");
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAdminRole, setNewAdminRole] = useState<"staff" | "superadmin">("staff");
+  const [isCreatingAdminUser, setIsCreatingAdminUser] = useState(false);
+  const [adminUserError, setAdminUserError] = useState("");
+  const [adminUserMessage, setAdminUserMessage] = useState("");
+  const [pendingSetupEmail, setPendingSetupEmail] = useState("");
+  const [isResendingSetupEmail, setIsResendingSetupEmail] = useState(false);
 
   const loadRegistrations = useCallback(async () => {
     if (!functions) {
@@ -348,6 +374,24 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   }, [loadRegistrations, loadSponsors, loadSponsorInquiries]);
 
   useEffect(() => {
+    if (!functions) return;
+    let isCurrent = true;
+    const getAccess = httpsCallable<unknown, AdminUserManagementAccessResponse>(functions, "getAdminUserManagementAccessV2");
+    void getAccess().then(({data}) => {
+      if (!isCurrent) return;
+      setCanManageUsers(data.canManageUsers === true);
+      setCanCreateSuperadmin(data.canCreateSuperadmin === true);
+    }).catch(() => {
+      if (!isCurrent) return;
+      setCanManageUsers(false);
+      setCanCreateSuperadmin(false);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const refreshActivePayments = () => {
       if (activeView === "donations") {
         void loadDonations();
@@ -371,6 +415,66 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       await onSignOut();
     } catch {
       setSignOutError("Could not sign out. Please try again.");
+    }
+  };
+
+  const handleCreateAdminUser = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!functions) {
+      setAdminUserError("The user management service is not configured.");
+      return;
+    }
+    setIsCreatingAdminUser(true);
+    setAdminUserError("");
+    setAdminUserMessage("");
+    setPendingSetupEmail("");
+    const email = newAdminEmail.trim().toLowerCase();
+    try {
+      const createAdminUser = httpsCallable<
+        {displayName: string; email: string; role: "staff" | "superadmin"},
+        CreateAdminUserResponse
+      >(functions, "createAdminUser");
+      const response = await createAdminUser({
+        displayName: newAdminName.trim(),
+        email,
+        role: newAdminRole,
+      });
+      const createdUser = response.data;
+      setNewAdminName("");
+      setNewAdminEmail("");
+      setNewAdminRole("staff");
+      setAdminUserMessage(`${createdUser.displayName} was added as ${createdUser.role}.`);
+      if (!auth) {
+        setPendingSetupEmail(createdUser.email);
+        setAdminUserError("The account was created, but Firebase Auth is unavailable to send the password setup email.");
+        return;
+      }
+      try {
+        await sendPasswordResetEmail(auth, createdUser.email);
+        setAdminUserMessage(`${createdUser.displayName} was added. A password setup email was sent to ${createdUser.email}.`);
+      } catch {
+        setPendingSetupEmail(createdUser.email);
+        setAdminUserError("The account was created, but the password setup email could not be sent. You can retry below.");
+      }
+    } catch (cause) {
+      setAdminUserError(cause instanceof Error ? cause.message : "Could not create the admin account.");
+    } finally {
+      setIsCreatingAdminUser(false);
+    }
+  };
+
+  const handleResendSetupEmail = async () => {
+    if (!auth || !pendingSetupEmail) return;
+    setIsResendingSetupEmail(true);
+    setAdminUserError("");
+    try {
+      await sendPasswordResetEmail(auth, pendingSetupEmail);
+      setAdminUserMessage(`A password setup email was sent to ${pendingSetupEmail}.`);
+      setPendingSetupEmail("");
+    } catch {
+      setAdminUserError("The password setup email could not be sent. Check Firebase Authentication email settings and try again.");
+    } finally {
+      setIsResendingSetupEmail(false);
     }
   };
 
@@ -549,6 +653,22 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                 </button>
               </div>
 
+              {canManageUsers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminUserError("");
+                    setAdminUserMessage("");
+                    setIsAddUserOpen((open) => !open);
+                  }}
+                  aria-expanded={isAddUserOpen}
+                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Add User
+                </button>
+              )}
+
               <button
                 onClick={() => {
                   const donationExport = activeView === "donations";
@@ -608,6 +728,81 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
             </button>
           </div>
         </div>
+        {isAddUserOpen && canManageUsers && (
+          <section aria-labelledby="add-admin-user-heading" className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="add-admin-user-heading" className="text-base font-bold text-slate-900">Add an admin user</h2>
+                <p className="mt-1 text-xs text-slate-500">They’ll receive an email to set their password. New accounts can access the admin dashboard.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddUserOpen(false)}
+                aria-label="Close Add User form"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(event) => void handleCreateAdminUser(event)} className="grid grid-cols-1 items-end gap-3 md:grid-cols-4">
+              <label className="block text-xs font-semibold text-slate-700">
+                Name
+                <input
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  autoComplete="name"
+                  value={newAdminName}
+                  onChange={(event) => setNewAdminName(event.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Email
+                <input
+                  required
+                  type="email"
+                  maxLength={254}
+                  autoComplete="email"
+                  value={newAdminEmail}
+                  onChange={(event) => setNewAdminEmail(event.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Role
+                <select
+                  value={newAdminRole}
+                  onChange={(event) => setNewAdminRole(event.target.value as "staff" | "superadmin")}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="staff">Staff</option>
+                  {canCreateSuperadmin && <option value="superadmin">Superadmin</option>}
+                </select>
+              </label>
+              <button
+                type="submit"
+                disabled={isCreatingAdminUser}
+                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                {isCreatingAdminUser ? "Adding user…" : "Create account"}
+              </button>
+            </form>
+            {adminUserMessage && <p role="status" className="mt-3 text-sm text-emerald-700">{adminUserMessage}</p>}
+            {adminUserError && <p role="alert" className="mt-3 text-sm text-red-700">{adminUserError}</p>}
+            {pendingSetupEmail && (
+              <button
+                type="button"
+                onClick={() => void handleResendSetupEmail()}
+                disabled={isResendingSetupEmail}
+                className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {isResendingSetupEmail ? "Sending…" : "Resend password setup email"}
+              </button>
+            )}
+          </section>
+        )}
         {signOutError && <p role="alert" className="mt-3 text-right text-sm text-red-600">{signOutError}</p>}
         {paymentRecoveryError && <p role="alert" className="mt-3 text-right text-sm text-red-600">{paymentRecoveryError}</p>}
         {/* Seamless Horizontal Divider Stat Banner (Replaces AI Boxes) */}

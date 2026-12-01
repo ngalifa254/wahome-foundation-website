@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="140" viewBox="0 0 480 140" fill="none">
+  <title>Kenya Red Cross</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 12 105 126M108 12 24 126" stroke="#242424" stroke-width="5"/>
+    <path d="m14 5 14 7-8 14C14 19 12 12 14 5Zm101 0-14 7 8 14c6-7 8-14 6-21Z" fill="#242424" stroke="#242424" stroke-width="2"/>
+    <path d="M65 27c19 13 31 26 31 47 0 23-13 40-31 53-18-13-31-30-31-53 0-21 12-34 31-47Z" fill="#fff" stroke="#191919" stroke-width="4"/>
+    <path d="M65 31c14 10 23 22 23 40 0 15-8 29-23 41-15-12-23-26-23-41 0-18 9-30 23-40Z" fill="#fff" stroke="#df2027" stroke-width="4"/>
+    <path d="M56 48h18v17h17v18H74v18H56V83H39V65h17V48Z" fill="#ed1c24"/>
+    <path d="M132 25v91" stroke="#ed1c24" stroke-width="3"/>
+  </g>
+  <text x="153" y="64" fill="#111" font-family="Arial, Helvetica, sans-serif" font-size="43" font-weight="700" letter-spacing="-1.5">Kenya</text>
+  <text x="153" y="108" fill="#111" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.4">Red Cross</text>
+</svg>

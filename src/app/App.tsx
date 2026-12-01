@@ -40,6 +40,7 @@ import logoLioness from "@/imports/lioness.png"; // Fixed lowercase l
 import logoPrestigeAFC from "@/imports/prestigeafc.PNG";
 import logoSneakerama from "@/imports/sneakerama.PNG";
 import logoTufahaResort from "@/imports/tufaharesort.PNG";
+import logoKenyaRedCross from "@/imports/kenya-red-cross.svg";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { httpsCallable } from "firebase/functions";
@@ -1182,6 +1183,7 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
 
 function AboutPage({ onNav }: { onNav: (p: Page) => void }) {
   const partners = [
+    { name: "Kenya Red Cross", src: logoKenyaRedCross },
     { name: "Autism Allies", src: logoAutismAllies },
     { name: "Coffee Bench", src: logoCoffeeBench },
     { name: "Laikipia Heights", src: logoLaikipiaHeights },

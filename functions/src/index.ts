@@ -1,10 +1,12 @@
 /* eslint-disable max-len */
 import {getApps, initializeApp} from "firebase-admin/app";
+import {getAuth} from "firebase-admin/auth";
 import {FieldValue, getFirestore, type DocumentReference} from "firebase-admin/firestore";
 import {randomBytes, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
+import {canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
 
 const turnstileSecret = defineSecret("TURNSTILE_SECRET_KEY");
@@ -686,6 +688,109 @@ async function requirePaymentAdmin(uid: string | undefined): Promise<void> {
     throw new HttpsError("permission-denied", "Only an administrator can configure PayPal verification.");
   }
 }
+
+type AdminManagementContext = {
+  role: AdminRole;
+  canManageUsers: boolean;
+};
+
+/**
+ * Loads the signed-in administrator's user-management permissions.
+ * @param {string | undefined} uid Firebase Auth UID.
+ * @return {Promise<AdminManagementContext>} The role and management permission.
+ */
+async function getAdminManagementContext(uid: string | undefined): Promise<AdminManagementContext> {
+  if (!uid) throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
+  const adminDoc = await db.doc(`admins/${uid}`).get();
+  const data = adminDoc.data();
+  const role = data?.role;
+  if (!adminDoc.exists || (role !== "staff" && role !== "superadmin")) {
+    throw new HttpsError("permission-denied", "This account is not an authorized administrator.");
+  }
+  return {
+    role,
+    canManageUsers: hasAdminUserManagementAccess(data ?? {}),
+  };
+}
+
+/** Returns user-management permissions for the signed-in administrator. */
+export const getAdminUserManagementAccess = onCall({invoker: "public"}, async (request) => {
+  const context = await getAdminManagementContext(request.auth?.uid);
+  return {
+    canManageUsers: context.canManageUsers,
+    canCreateSuperadmin: context.role === "superadmin",
+  };
+});
+
+/** Publicly invokable transport; authorization remains enforced by the callable handler. */
+export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async (request) => {
+  const context = await getAdminManagementContext(request.auth?.uid);
+  return {
+    canManageUsers: context.canManageUsers,
+    canCreateSuperadmin: context.role === "superadmin",
+  };
+});
+
+/** Creates an admin account and its corresponding Firestore role record. */
+export const createAdminUser = onCall({invoker: "public"}, async (request) => {
+  const context = await getAdminManagementContext(request.auth?.uid);
+  if (!context.canManageUsers) {
+    throw new HttpsError("permission-denied", "You do not have permission to add administrators.");
+  }
+
+  const data = request.data as Record<string, unknown> | null;
+  if (!data) throw new HttpsError("invalid-argument", "Enter the new administrator's details.");
+  const displayName = requiredText(data, "displayName", 120);
+  const email = validateEmail(data.email);
+  const requestedRole = data.role === undefined || data.role === null || data.role === "" ? "staff" : data.role;
+  if (requestedRole !== "staff" && requestedRole !== "superadmin") {
+    throw new HttpsError("invalid-argument", "Choose a valid administrator role.");
+  }
+  if (!canGrantAdminRole(context.role, requestedRole)) {
+    throw new HttpsError("permission-denied", "Only a superadmin can grant the superadmin role.");
+  }
+
+  const auth = getAuth(app);
+  let createdUser: Awaited<ReturnType<typeof auth.createUser>> | undefined;
+  try {
+    createdUser = await auth.createUser({
+      email,
+      displayName,
+      emailVerified: false,
+      disabled: false,
+    });
+    await db.collection("admins").doc(createdUser.uid).create({
+      email,
+      displayName,
+      role: requestedRole,
+      canManageUsers: false,
+      createdBy: request.auth!.uid,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    if (createdUser) {
+      try {
+        await auth.deleteUser(createdUser.uid);
+      } catch (rollbackError) {
+        console.error("Could not roll back partially created admin account", rollbackError instanceof Error ? rollbackError.message : "unknown error");
+      }
+    }
+    const errorCode = typeof error === "object" && error !== null && "code" in error ?
+      String((error as {code: unknown}).code) : "";
+    if (errorCode === "auth/email-already-exists") {
+      throw new HttpsError("already-exists", "A Firebase Authentication account already uses this email.");
+    }
+    console.error("Admin account creation failed", error instanceof Error ? error.message : "unknown error");
+    throw new HttpsError("internal", "Could not create the admin account. Please try again.");
+  }
+
+  return {
+    uid: createdUser.uid,
+    email,
+    displayName,
+    role: requestedRole,
+  };
+});
 
 export const ensurePayPalWebhook = onCall({
   secrets: [paypalClientId, paypalClientSecret],
