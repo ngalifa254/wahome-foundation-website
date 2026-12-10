@@ -8,7 +8,9 @@
     "build": "vite build",
     "dev": "vite",
     "dev:cloud": "vite --mode cloud",
-    "emulators": "firebase emulators:start --only functions,firestore"
+    "emulators": "npm.cmd --prefix functions run build && firebase.cmd emulators:start --only functions,firestore,auth --project wahome-foundation-dev",
+    "seed:emulator": "node functions/scripts/seed-emulator.cjs",
+    "dev:emulator": "vite --mode development"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
@@ -48,6 +50,7 @@
     "cmdk": "1.1.1",
     "date-fns": "3.6.0",
     "embla-carousel-react": "8.6.0",
+    "exceljs": "^4.4.0",
     "firebase": "^12.19.0",
     "input-otp": "1.4.2",
     "lucide-react": "0.487.0",

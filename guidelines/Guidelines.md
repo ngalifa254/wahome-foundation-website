@@ -1,61 +1,47 @@
-**Add your own guidelines here**
-<!--
+# Wahome Foundation Website: Project Guidelines
 
-System Guidelines
+For anyone working in this repo, human or AI agent. Read this before starting a task.
 
-Use this file to provide the AI with rules and guidelines you want it to follow.
-This template outlines a few examples of things you can add. You can add your own sections and format it to suit your needs
+## Working rules
+- Never deploy, commit, or touch the production Firebase project (`wahome-foundation`) unless the owner explicitly asks.
+- Do not change write paths, payment flows, or Firestore rules without being asked. Changes to payments or security rules need Akim's review.
+- Test locally with the Firebase emulators (commands are in the README). The seed script refuses to run outside the emulator.
+- Do not add dependencies without saying so first.
+- Run the type-check and `pnpm build` before reporting done. If a check cannot run (build, browser, Excel), say so plainly and report the exact error. Never claim it passed.
 
-TIP: More context isn't always better. It can confuse the LLM. Try and add the most important rules you need
+## Structure and security
+- Frontend: Vite + React + TypeScript in `src/app`. Backend: Firebase Functions in `functions/src`.
+- Firestore rules deny all client access, except a signed-in user reading their own admin role document. All data access goes through Cloud Functions.
+- Admins live in the `admins` collection (roles: staff, superadmin). Admin checks are enforced server-side, never only in the UI.
+- Never commit `.env` files, keys, or secrets.
 
-# General guidelines
+## Money and currency
+- Never add up or convert currencies. Show USD and KES separately everywhere.
+- Label Kenyan shillings KES, never KSh.
+- Race prices come from ONE table: `functions/src/racePricing.ts` (Regular KES 500 / USD 4, VIP KES 1,000 / USD 8, VVIP KES 1,500 / USD 12). The server sets the amount from the registration's tier. Never trust an amount sent from the browser.
+- `feeKes` is the tier list price. `feeUsd` is the amount actually captured by PayPal. M-Pesa payments are confirmed by an admin and the paid amount is not recorded, so label tier-price figures as "expected".
+- Beneficiary-school students register free. They are never revenue.
+- Donations are PayPal/USD. Verified ones are in `donations`; pending and failed attempts are in `donationAttempts`. Count each payment once.
+- Records with `isTest === true` are excluded from reports and totals by default.
+- Pending payments and unfulfilled pledges never count as money received.
 
-Any general rules you want the AI to follow.
-For example:
+## Dates and reports
+- Report periods use Africa/Nairobi time. Month buckets use the Nairobi calendar month.
+- Dates passed to the backend are plain `YYYY-MM-DD` strings. Dates shown in the UI use `Mmm,DD-YYYY` (e.g. Dec,02-2026).
+- Month-only labels (chart axes, tables, "Largest month", "Busiest month") use `Mmm YYYY` (e.g. Dec 2026), with a space and no comma.
+- Every report states which date it uses (payment date for money received, submission date for registration counts).
+- Report numbers come from deterministic calculations in `getAdminReport`. Never from AI-generated figures.
 
-* Only use absolute positioning when necessary. Opt for responsive and well structured layouts that use flexbox and grid by default
-* Refactor code as you go to keep code clean
-* Keep file sizes small and put helper functions and components in their own files.
+## Admin dashboard design
+- Montserrat. Foundation blue `#2C6E9E`, dark blue `#1F3A52`, gold `#DBA942` used sparingly, gray `#5B6670`.
+- White content area, left sidebar navigation, thin dividers, 4-6px corner radius. No tinted alert panels and no pill badges. Semantic colors only for small status text or dots.
+- Numbers use tabular figures and are right-aligned, with consistent money formatting.
+- Every table is paginated using the shared component.
+- Excel export (exceljs): one sheet per export, all filtered rows (not just the current page), real numbers and dates, and protection against formula injection.
+- Plain-language copy. No developer terms (callable, collection names) in the UI.
 
---------------
+## Privacy
+- Do not show or export M-Pesa codes or personal data unless an admin needs it to verify a payment.
 
-# Design system guidelines
-Rules for how the AI should make generations look like your company's design system
-
-Additionally, if you select a design system to use in the prompt box, you can reference
-your design system's components, tokens, variables and components.
-For example:
-
-* Use a base font-size of 14px
-* Date formats should always be in the format “Jun 10”
-* The bottom toolbar should only ever have a maximum of 4 items
-* Never use the floating action button with the bottom toolbar
-* Chips should always come in sets of 3 or more
-* Don't use a dropdown if there are 2 or fewer options
-
-You can also create sub sections and add more specific details
-For example:
-
-
-## Button
-The Button component is a fundamental interactive element in our design system, designed to trigger actions or navigate
-users through the application. It provides visual feedback and clear affordances to enhance user experience.
-
-### Usage
-Buttons should be used for important actions that users need to take, such as form submissions, confirming choices,
-or initiating processes. They communicate interactivity and should have clear, action-oriented labels.
-
-### Variants
-* Primary Button
-  * Purpose : Used for the main action in a section or page
-  * Visual Style : Bold, filled with the primary brand color
-  * Usage : One primary button per section to guide users toward the most important action
-* Secondary Button
-  * Purpose : Used for alternative or supporting actions
-  * Visual Style : Outlined with the primary color, transparent background
-  * Usage : Can appear alongside a primary button for less important actions
-* Tertiary Button
-  * Purpose : Used for the least important actions
-  * Visual Style : Text-only with no border, using primary color
-  * Usage : For actions that should be available but not emphasized
--->
+## Public site
+- Public pages are customer-facing. Take extra care with `RegistrationForm.tsx` and `EventPage.tsx`, and keep the displayed KES prices in line with `racePricing.ts`.

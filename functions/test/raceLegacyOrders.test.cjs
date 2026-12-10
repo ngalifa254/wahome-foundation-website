@@ -1,0 +1,98 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  expectedRaceCaptureUsd,
+  isLegacyRaceOrder,
+  verifyRacePayment,
+} = require("../lib/racePricing.js");
+
+/**
+ * Builds a mocked PayPal capture as the capture client would return it.
+ * @param {string} value The captured amount.
+ * @param {string} currency The captured currency.
+ * @param {string} registrationId The registration the capture refers to.
+ * @return {object} The mocked capture.
+ */
+function capture(value, currency, registrationId) {
+  return {
+    id: "capture-1",
+    status: "COMPLETED",
+    reference_id: registrationId,
+    amount: {currency_code: currency, value},
+  };
+}
+
+/**
+ * Runs verifyRacePayment with a mocked PayPal capture.
+ * @param {object} registration The stored registration fields.
+ * @param {object} paypalCapture The mocked capture to return.
+ * @return {Promise<object>} The verification result.
+ */
+function verifyWith(registration, paypalCapture) {
+  const expected = expectedRaceCaptureUsd(registration);
+  return verifyRacePayment(
+    registration.registrationTier,
+    "reg-1",
+    registration.paypalOrderId,
+    async (input) => {
+      assert.equal(input.amount, expected);
+      return paypalCapture;
+    },
+    expected,
+  );
+}
+
+const legacyVip = {registrationTier: "VIP", paypalOrderId: "ORDER-1"};
+const legacyRegular = {registrationTier: "Regular", paypalOrderId: "ORDER-2"};
+const newVvip = {
+  registrationTier: "VVIP",
+  paypalOrderId: "ORDER-3",
+  paypalOrderAmountUsd: 12,
+};
+
+test("a legacy order is recognised only when it has an order and no stored amount", () => {
+  assert.equal(isLegacyRaceOrder(legacyVip), true);
+  assert.equal(isLegacyRaceOrder(newVvip), false);
+  assert.equal(
+    isLegacyRaceOrder({registrationTier: "VIP", paypalOrderId: null}),
+    false,
+  );
+});
+
+test("a legacy order at 8.00 USD is accepted and keeps the tier KES price", async () => {
+  const vip = await verifyWith(legacyVip, capture("8.00", "USD", "reg-1"));
+  assert.deepEqual(vip.paymentFields, {feeKes: 1000, feeUsd: 8});
+
+  const regular = await verifyWith(
+    legacyRegular,
+    capture("8.00", "USD", "reg-1"),
+  );
+  assert.deepEqual(regular.paymentFields, {feeKes: 500, feeUsd: 8});
+});
+
+test("a legacy order at any other amount or currency is rejected", async () => {
+  for (const paypalCapture of [
+    capture("4.00", "USD", "reg-1"),
+    capture("12.00", "USD", "reg-1"),
+    capture("7.99", "USD", "reg-1"),
+    capture("8.00", "KES", "reg-1"),
+    capture("1000.00", "KES", "reg-1"),
+  ]) {
+    await assert.rejects(
+      verifyWith(legacyVip, paypalCapture),
+      /did not match this registration package/,
+    );
+  }
+});
+
+test("a new order at its tier price is accepted", async () => {
+  const result = await verifyWith(newVvip, capture("12.00", "USD", "reg-1"));
+  assert.deepEqual(result.paymentFields, {feeKes: 1500, feeUsd: 12});
+});
+
+test("a new order at the wrong amount is rejected", async () => {
+  await assert.rejects(
+    verifyWith(newVvip, capture("8.00", "USD", "reg-1")),
+    /did not match this registration package/,
+  );
+});

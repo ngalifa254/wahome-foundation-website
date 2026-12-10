@@ -1,31 +1,28 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase";
 import { auth } from "../lib/adminAuth";
+import AdminReportsPage from "./AdminReportsPage";
+import {Pagination, paginateRows, type AdminPageSize} from "./components/admin/Pagination";
+import {SearchInput} from "./components/admin/SearchInput";
+import {SegmentedControl} from "./components/admin/SegmentedControl";
+import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from "./components/ui/dropdown-menu";
+import mainLogo from "../imports/mainlogo.png";
+import {downloadExcel, type ExcelColumn} from "../lib/excelExport";
 import { 
-  Users, 
-  Search, 
-  Download, 
-  CheckCircle2, 
-  Clock, 
-  Filter, 
-  ShieldCheck,
+  Users,
   ArrowLeft,
   Handshake,
   Heart,
-  Building,
   Mail,
-  Target,
-  Plus,
-  Pencil,
-  Trash2,
-  Eye,
   X,
+  Menu,
   PieChart,
-  LogOut,
-  RefreshCw,
-  UserPlus
+  UserPlus,
+  UserRound,
+  MoreHorizontal,
+  Settings as SettingsIcon
 } from "lucide-react";
 
 export interface Registration {
@@ -35,7 +32,8 @@ export interface Registration {
   gender?: "male" | "female" | "";
   category: "Children's Fun Run" | "5KM Run/Walk" | "10KM Run" | "21KM Half Marathon";
   registrationTier: string;
-  feeKes: number;
+  feeKes: number | null;
+  feeUsd?: number | null;
   beneficiarySchoolName: string;
   schoolRepresentativeName: string;
   schoolRepresentativeEmail: string;
@@ -46,6 +44,8 @@ export interface Registration {
   paymentMethod?: string;
   paypalOrderId?: string;
   paymentReceipt?: string;
+  paymentError?: string;
+  registrationStatus?: "active" | "cancelled";
   createdAt: string;
 }
 
@@ -56,6 +56,14 @@ interface ListRegistrationsResponse {
 interface AdminUserManagementAccessResponse {
   canManageUsers: boolean;
   canCreateSuperadmin: boolean;
+  role?: "staff" | "superadmin";
+}
+
+interface AdminTeamMember {
+  id: string;
+  displayName: string;
+  email: string;
+  role: "staff" | "superadmin";
 }
 
 interface CreateAdminUserResponse {
@@ -77,6 +85,8 @@ export interface GeneralDonation {
   paymentReceipt: string;
   paymentReference: string;
   createdAt: string;
+  paymentMethod?: string;
+  isTest?: boolean;
 }
 
 function removeDuplicateVerifiedDonations(donations: GeneralDonation[]): GeneralDonation[] {
@@ -122,13 +132,57 @@ function formatKsh(value: unknown): string {
   return (typeof value === "number" && Number.isFinite(value) ? value : 0).toLocaleString("en-US");
 }
 
-function getRegistrationFee(tier: string, fee: unknown): number {
+function formatAdminDate(value: string): string {
+  if (!value || !Number.isFinite(Date.parse(value))) return "Date unavailable";
+  const parts = new Intl.DateTimeFormat("en-US", {timeZone: "Africa/Nairobi", month: "short", day: "2-digit", year: "numeric"}).formatToParts(new Date(value));
+  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${fields.month},${fields.day}-${fields.year}`;
+}
+
+function nairobiFilenameDate(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function getRegistrationFee(_tier: string, fee: unknown): number | null {
   if (typeof fee === "number" && Number.isFinite(fee)) return fee;
-  if (tier === "Beneficiary school student") return 0;
-  if (tier === "Regular") return 500;
-  if (tier === "VIP") return 1000;
-  if (tier === "VVIP") return 1500;
-  return 1000;
+  return null;
+}
+
+// Firebase reports a request it could not complete (for example, when the local
+// Functions emulator is not running) as "internal". Show a plain explanation instead.
+function describeLoadError(cause: unknown, fallback: string): string {
+  const code = typeof cause === "object" && cause !== null && "code" in cause ? String((cause as {code: unknown}).code) : "";
+  const message = cause instanceof Error ? cause.message : "";
+  if (code.includes("internal") || code.includes("unavailable") || message === "internal") {
+    if (import.meta.env.DEV) return "The server could not complete this request. If you are working locally, start the Firebase emulators (npm.cmd run emulators) and try again.";
+    return "The server could not complete this request. Please try again in a moment.";
+  }
+  return message || fallback;
+}
+
+// Records created before package tiers existed have no tier. The server labels them
+// "Legacy registration"; the admin UI shows a plain "Not recorded" instead.
+function formatRegistrationTier(tier: string | null | undefined): string {
+  if (!tier || tier === "Legacy registration") return "Not recorded";
+  return tier;
+}
+// Package line for the details dialog: tier (when recorded) and fee, joined by a single separator.
+function describePackage(tier: string | null | undefined, feeKes: number | null): string {
+  const parts: string[] = [];
+  if (formatRegistrationTier(tier) !== "Not recorded") parts.push(tier as string);
+  parts.push(feeKes === null ? "Price not recorded" : feeKes === 0 ? "Free" : `KES ${formatKsh(feeKes)}`);
+  return parts.join(" · ");
+}
+const menuItemClass = "cursor-pointer rounded px-2 py-1.5 text-xs outline-none focus:bg-[#F1F4F7] data-[disabled]:opacity-50";
+function paymentStatusLabel(status: "verified" | "pending" | "failed"): string {
+  return status === "verified" ? "Payment confirmed" : status === "failed" ? "Payment failed" : "Pending";
 }
 
 export interface Sponsor {
@@ -139,10 +193,14 @@ export interface Sponsor {
   amount: number;
   status: "Confirmed" | "Pledged";
   logoSubmitted: boolean;
+  inKindContribution?: string;
 }
 
 export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: () => Promise<void> }) {
-  const [activeView, setActiveView] = useState<"registrations" | "donations" | "sponsors" | "inquiries">("registrations");
+  type DashboardView = "registrations" | "donations" | "sponsors" | "inquiries" | "reports" | "settings";
+  const [activeView, setActiveView] = useState<DashboardView>("registrations");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const previousViewRef = useRef<DashboardView>("registrations");
   const [signOutError, setSignOutError] = useState("");
   
   const [registrations, setRegistrations] = useState<Registration[]>([]);
@@ -152,6 +210,10 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [donations, setDonations] = useState<GeneralDonation[]>([]);
   const [isLoadingDonations, setIsLoadingDonations] = useState(false);
   const [donationLoadError, setDonationLoadError] = useState("");
+  const [donationActionError, setDonationActionError] = useState("");
+  const [selectedDonation, setSelectedDonation] = useState<GeneralDonation | null>(null);
+  const [showTestRecords, setShowTestRecords] = useState(false);
+  const [donationCurrencyFilter, setDonationCurrencyFilter] = useState("all");
 
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [isLoadingSponsors, setIsLoadingSponsors] = useState(true);
@@ -167,6 +229,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     amount: "",
     status: "Pledged" as Sponsor["status"],
     logoSubmitted: false,
+    inKindContribution: "",
   });
 
   const [sponsorInquiries, setSponsorInquiries] = useState<SponsorInquiry[]>([]);
@@ -176,12 +239,19 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [activeTab, setActiveTab] = useState<"all" | "verified" | "pending">("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
+  const [pageSize, setPageSize] = useState<AdminPageSize>(25);
+  const [registrationPage, setRegistrationPage] = useState(1);
+  const [sponsorPage, setSponsorPage] = useState(1);
+  const [inquiryPage, setInquiryPage] = useState(1);
+  const [donationPage, setDonationPage] = useState(1);
   const [selectedParticipant, setSelectedParticipant] = useState<Registration | null>(null);
+  const [registrationsView, setRegistrationsView] = useState<"list" | "summary">("list");
   const [reconcilingPayment, setReconcilingPayment] = useState("");
   const [paymentRecoveryError, setPaymentRecoveryError] = useState("");
   const [paypalCaptureIds, setPaypalCaptureIds] = useState<Record<string, string>>({});
   const [canManageUsers, setCanManageUsers] = useState(false);
   const [canCreateSuperadmin, setCanCreateSuperadmin] = useState(false);
+  const [isCheckingUserAccess, setIsCheckingUserAccess] = useState(true);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [newAdminName, setNewAdminName] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
@@ -191,16 +261,26 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [adminUserMessage, setAdminUserMessage] = useState("");
   const [pendingSetupEmail, setPendingSetupEmail] = useState("");
   const [isResendingSetupEmail, setIsResendingSetupEmail] = useState(false);
+  const [accountRole, setAccountRole] = useState<"staff" | "superadmin" | null>(null);
+  const [adminTeam, setAdminTeam] = useState<AdminTeamMember[]>([]);
+  const [isLoadingTeam, setIsLoadingTeam] = useState(false);
+  const [teamError, setTeamError] = useState("");
+  const [teamPage, setTeamPage] = useState(1);
+  const [excelExportError, setExcelExportError] = useState("");
 
-  const loadRegistrations = useCallback(async () => {
+  const loadRegistrations = useCallback(async (quiet = false) => {
     if (!functions) {
-      setRegistrationLoadError("Registration service is not configured.");
-      setIsLoadingRegistrations(false);
+      if (!quiet) {
+        setRegistrationLoadError("Registrations are unavailable right now.");
+        setIsLoadingRegistrations(false);
+      }
       return;
     }
 
-    setIsLoadingRegistrations(true);
-    setRegistrationLoadError("");
+    if (!quiet) {
+      setIsLoadingRegistrations(true);
+      setRegistrationLoadError("");
+    }
     try {
       const listRegistrations = httpsCallable<unknown, ListRegistrationsResponse>(functions, "listEventRegistrations");
       const response = await listRegistrations();
@@ -208,32 +288,91 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
         ...item,
         feeKes: getRegistrationFee(item.registrationTier, item.feeKes),
       }));
-      setRegistrations(normalizedRegistrations.sort((left, right) => {
+      const nextRegistrations = normalizedRegistrations.sort((left, right) => {
         const leftTime = Date.parse(left.createdAt);
         const rightTime = Date.parse(right.createdAt);
         const safeLeftTime = Number.isFinite(leftTime) ? leftTime : Number.NEGATIVE_INFINITY;
         const safeRightTime = Number.isFinite(rightTime) ? rightTime : Number.NEGATIVE_INFINITY;
         return safeRightTime - safeLeftTime;
-      }));
+      });
+      setRegistrations((current) => JSON.stringify(current) === JSON.stringify(nextRegistrations) ? current : nextRegistrations);
     } catch (cause) {
-      setRegistrationLoadError(cause instanceof Error ? cause.message : "Could not load event registrations.");
+      if (!quiet) setRegistrationLoadError(describeLoadError(cause, "Could not load event registrations."));
     } finally {
-      setIsLoadingRegistrations(false);
+      if (!quiet) setIsLoadingRegistrations(false);
     }
   }, []);
 
-  const confirmRegistration = async (item: Registration) => {
+  const markRegistrationUnpaid = async (item: Registration) => {
+    if (!functions || !window.confirm(`Mark ${item.fullName} as unpaid? Their entry will need to be verified again.`)) return;
+    setReconcilingPayment(`admin:${item.id}`);
+    setPaymentRecoveryError("");
+    try {
+      const unconfirm = httpsCallable<{registrationId: string}, {paymentStatus: "pending"}>(functions, "unconfirmRaceRegistration");
+      await unconfirm({registrationId: item.id});
+      await loadRegistrations();
+    } catch (cause) {
+      setPaymentRecoveryError(cause instanceof Error ? cause.message : "Could not mark this registration unpaid.");
+    } finally {
+      setReconcilingPayment("");
+    }
+  };
+
+  const cancelRegistration = async (item: Registration) => {
+    if (!functions || !window.confirm(`Cancel the registration for ${item.fullName}? The record and any payment history are kept. Nothing is refunded here.`)) return;
+    setReconcilingPayment(`admin:${item.id}`);
+    setPaymentRecoveryError("");
+    try {
+      const cancel = httpsCallable<{registrationId: string}, {registrationStatus: "cancelled"}>(functions, "cancelRaceRegistration");
+      await cancel({registrationId: item.id});
+      await loadRegistrations();
+    } catch (cause) {
+      setPaymentRecoveryError(cause instanceof Error ? cause.message : "Could not cancel this registration.");
+    } finally {
+      setReconcilingPayment("");
+    }
+  };
+
+  // Donations that were not taken through PayPal (for example M-Pesa) can be confirmed or unmarked by staff.
+  const isPayPalDonation = (item: GeneralDonation) => item.paymentProvider.toLowerCase() === "paypal";
+  const changeDonationStatus = async (item: GeneralDonation, action: "confirmGeneralDonation" | "unconfirmGeneralDonation", question: string) => {
+    if (!functions || !window.confirm(question)) return;
+    setReconcilingPayment(`donation:${item.id}`);
+    setDonationActionError("");
+    try {
+      const change = httpsCallable<{donationId: string}, {paymentStatus: string}>(functions, action);
+      await change({donationId: item.id});
+      await loadDonations(showTestRecords, true);
+    } catch (cause) {
+      setDonationActionError(cause instanceof Error ? cause.message : "Could not change this donation.");
+    } finally {
+      setReconcilingPayment("");
+    }
+  };
+
+  // PayPal entries with an order are verified from the details dialog, where the capture tools are.
+  const verifyFromMenu = async (item: Registration) => {
+    if (item.paypalOrderId) {
+      setSelectedParticipant(item);
+      return;
+    }
+    await confirmRegistration(item);
+  };
+
+  const confirmRegistration = async (item: Registration): Promise<boolean> => {
     if (!functions || !window.confirm(item.registrationTier === "Beneficiary school student" ?
       `Confirm ${item.fullName}'s free beneficiary-school entry?` :
-      `Confirm payment for ${item.fullName} (${item.registrationTier}, KSh ${formatKsh(item.feeKes)})?`)) return;
+      `Confirm payment for ${item.fullName} (${formatRegistrationTier(item.registrationTier)},${item.feeKes === null ? "price unavailable" : `KES ${formatKsh(item.feeKes)}`})?`)) return false;
     setReconcilingPayment(`admin:${item.id}`);
     setPaymentRecoveryError("");
     try {
       const confirm = httpsCallable<{registrationId: string}, {paymentStatus: "verified"}>(functions, "confirmRaceRegistration");
       await confirm({registrationId: item.id});
       await loadRegistrations();
+      return true;
     } catch (cause) {
       setPaymentRecoveryError(cause instanceof Error ? cause.message : "Could not confirm this registration.");
+      return false;
     } finally {
       setReconcilingPayment("");
     }
@@ -241,7 +380,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
   const loadSponsors = useCallback(async () => {
     if (!functions) {
-      setSponsorLoadError("Sponsor service is not configured.");
+      setSponsorLoadError("Sponsors are unavailable right now.");
       setIsLoadingSponsors(false);
       return;
     }
@@ -256,7 +395,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
         amount: typeof sponsor.amount === "number" && Number.isFinite(sponsor.amount) ? sponsor.amount : 0,
       })));
     } catch (cause) {
-      setSponsorLoadError(cause instanceof Error ? cause.message : "Could not load event sponsors.");
+      setSponsorLoadError(describeLoadError(cause, "Could not load event sponsors."));
     } finally {
       setIsLoadingSponsors(false);
     }
@@ -264,7 +403,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
   const loadSponsorInquiries = useCallback(async () => {
     if (!functions) {
-      setInquiryLoadError("Sponsor enquiry service is not configured.");
+      setInquiryLoadError("Sponsor enquiries are unavailable right now.");
       setIsLoadingInquiries(false);
       return;
     }
@@ -276,24 +415,28 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       const response = await listInquiries();
       setSponsorInquiries(response.data.inquiries);
     } catch (cause) {
-      setInquiryLoadError(cause instanceof Error ? cause.message : "Could not load sponsor enquiries.");
+      setInquiryLoadError(describeLoadError(cause, "Could not load sponsor enquiries."));
     } finally {
       setIsLoadingInquiries(false);
     }
   }, []);
 
-  const loadDonations = useCallback(async () => {
+  const loadDonations = useCallback(async (includeTestRecords = false, quiet = false) => {
     if (!functions) {
-      setDonationLoadError("Donation service is not configured.");
-      setIsLoadingDonations(false);
+      if (!quiet) {
+        setDonationLoadError("Donations are unavailable right now.");
+        setIsLoadingDonations(false);
+      }
       return;
     }
 
-    setIsLoadingDonations(true);
-    setDonationLoadError("");
+    if (!quiet) {
+      setIsLoadingDonations(true);
+      setDonationLoadError("");
+    }
     try {
-      const listDonations = httpsCallable<unknown, ListGeneralDonationsResponse>(functions, "listGeneralDonations");
-      const response = await listDonations();
+      const listDonations = httpsCallable<{includeTestRecords?: boolean}, ListGeneralDonationsResponse>(functions, "listGeneralDonations");
+      const response = await listDonations({includeTestRecords});
       const normalizedDonations = response.data.donations.map((donation) => ({
         ...donation,
         amount: typeof donation.amount === "number" && Number.isFinite(donation.amount) ? donation.amount : 0,
@@ -301,12 +444,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
         donorEmail: typeof donation.donorEmail === "string" ? donation.donorEmail : "",
         paymentReceipt: typeof donation.paymentReceipt === "string" ? donation.paymentReceipt : "",
         paymentReference: typeof donation.paymentReference === "string" ? donation.paymentReference : donation.id,
+        isTest: donation.isTest === true,
       }));
-      setDonations(removeDuplicateVerifiedDonations(normalizedDonations));
+      const nextDonations = removeDuplicateVerifiedDonations(normalizedDonations);
+      setDonations((current) => JSON.stringify(current) === JSON.stringify(nextDonations) ? current : nextDonations);
     } catch (cause) {
-      setDonationLoadError(cause instanceof Error ? cause.message : "Could not load general donations.");
+      if (!quiet) setDonationLoadError(describeLoadError(cause, "Could not load general donations."));
     } finally {
-      setIsLoadingDonations(false);
+      if (!quiet) setIsLoadingDonations(false);
     }
   }, []);
 
@@ -365,49 +510,91 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     void loadRegistrations();
     void loadSponsors();
     void loadSponsorInquiries();
+    void loadDonations();
     if (functions) {
       const configurePayPal = httpsCallable(functions, "ensurePayPalWebhook");
       void configurePayPal().catch((cause) => {
-        setPaymentRecoveryError(cause instanceof Error ? cause.message : "Automatic PayPal verification could not be configured.");
+        console.error("Automatic PayPal verification could not be configured", cause instanceof Error ? cause.message : "unknown error");
       });
     }
-  }, [loadRegistrations, loadSponsors, loadSponsorInquiries]);
+  }, [loadDonations, loadRegistrations, loadSponsors, loadSponsorInquiries]);
 
   useEffect(() => {
-    if (!functions) return;
+    if (!functions) {
+      setIsCheckingUserAccess(false);
+      return;
+    }
     let isCurrent = true;
     const getAccess = httpsCallable<unknown, AdminUserManagementAccessResponse>(functions, "getAdminUserManagementAccessV2");
     void getAccess().then(({data}) => {
       if (!isCurrent) return;
       setCanManageUsers(data.canManageUsers === true);
       setCanCreateSuperadmin(data.canCreateSuperadmin === true);
+      setAccountRole(data.role === "superadmin" || data.role === "staff" ? data.role : null);
+      setIsCheckingUserAccess(false);
     }).catch(() => {
       if (!isCurrent) return;
       setCanManageUsers(false);
       setCanCreateSuperadmin(false);
+      setAccountRole(null);
+      setIsCheckingUserAccess(false);
     });
     return () => {
       isCurrent = false;
     };
   }, []);
 
+  const loadAdminTeam = useCallback(async () => {
+    if (!functions) return;
+    setIsLoadingTeam(true);
+    setTeamError("");
+    try {
+      const listAdminUsers = httpsCallable<unknown, {users: AdminTeamMember[]}>(functions, "listAdminUsers");
+      const {data} = await listAdminUsers();
+      setAdminTeam(data.users);
+    } catch (cause) {
+      setAdminTeam([]);
+      setTeamError("Could not load the team. Please try again.");
+      console.error("Could not load the admin team", cause instanceof Error ? cause.message : "unknown error");
+    } finally {
+      setIsLoadingTeam(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView === "settings" && canManageUsers) void loadAdminTeam();
+  }, [activeView, canManageUsers, loadAdminTeam]);
+
   useEffect(() => {
     const refreshActivePayments = () => {
-      if (activeView === "donations") {
-        void loadDonations();
-      }
-      if (activeView === "registrations") void loadRegistrations();
+      if (activeView === "donations") void loadDonations(showTestRecords, true);
+      if (activeView === "registrations") void loadRegistrations(true);
     };
     const timer = window.setInterval(refreshActivePayments, 20000);
     return () => window.clearInterval(timer);
-  }, [activeView, loadDonations, loadRegistrations]);
+  }, [activeView, loadDonations, loadRegistrations, showTestRecords]);
 
-  const EVENT_CAPACITY = 500;
+  // Keep the page from shifting sideways when a scrollbar appears or disappears between views.
+  useEffect(() => {
+    document.documentElement.style.scrollbarGutter = "stable";
+    return () => {
+      document.documentElement.style.scrollbarGutter = "";
+    };
+  }, []);
+
   const verifiedCount = registrations.filter(r => r.paymentStatus === 'verified').length;
   const pendingCount = registrations.filter(r => r.paymentStatus === 'pending').length;
-  const ticketRevenue = registrations.reduce((total, item) => total + (item.paymentStatus === "verified" ? item.feeKes : 0), 0);
-  const sponsorshipTotal = sponsors.reduce((acc, s) => acc + (s.status === "Confirmed" ? s.amount : 0), 0);
-  const totalFunds = ticketRevenue + sponsorshipTotal;
+  const registrationsByCategory = registrations.reduce<Record<string, {total: number; confirmed: number; pending: number}>>((counts, item) => {
+    const count = counts[item.category] ?? {total: 0, confirmed: 0, pending: 0};
+    count.total += 1;
+    if (item.paymentStatus === "verified") count.confirmed += 1;
+    if (item.paymentStatus === "pending") count.pending += 1;
+    counts[item.category] = count;
+    return counts;
+  }, {});
+  const confirmedSponsors = sponsors.filter((sponsor) => sponsor.status === "Confirmed");
+  const pledgedSponsors = sponsors.filter((sponsor) => sponsor.status === "Pledged");
+  const categoryTotals = Object.values(registrationsByCategory).reduce((sum, count) => ({total: sum.total + count.total, confirmed: sum.confirmed + count.confirmed, pending: sum.pending + count.pending}), {total: 0, confirmed: 0, pending: 0});
 
   const handleSignOut = async () => {
     setSignOutError("");
@@ -421,7 +608,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const handleCreateAdminUser = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!functions) {
-      setAdminUserError("The user management service is not configured.");
+      setAdminUserError("User management is unavailable right now.");
       return;
     }
     setIsCreatingAdminUser(true);
@@ -444,6 +631,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       setNewAdminEmail("");
       setNewAdminRole("staff");
       setAdminUserMessage(`${createdUser.displayName} was added as ${createdUser.role}.`);
+      void loadAdminTeam();
       if (!auth) {
         setPendingSetupEmail(createdUser.email);
         setAdminUserError("The account was created, but Firebase Auth is unavailable to send the password setup email.");
@@ -488,6 +676,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       amount: formatKsh(sponsor.amount),
       status: sponsor.status,
       logoSubmitted: sponsor.logoSubmitted,
+      inKindContribution: sponsor.inKindContribution ?? "",
     } : {
       companyName: "",
       contactPerson: "",
@@ -495,6 +684,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       amount: "",
       status: "Pledged",
       logoSubmitted: false,
+      inKindContribution: "",
     });
     setSponsorEditorOpen(true);
   };
@@ -502,7 +692,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const saveSponsor = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!functions) {
-      setSponsorSaveError("Sponsor service is not configured.");
+      setSponsorSaveError("Sponsors are unavailable right now.");
       return;
     }
     setIsSavingSponsor(true);
@@ -516,6 +706,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
         amount: number;
         status: Sponsor["status"];
         logoSubmitted: boolean;
+        inKindContribution: string;
       }, {id: string}>(functions, "saveEventSponsor");
       await save({
         ...(editingSponsor ? {id: editingSponsor.id} : {}),
@@ -526,6 +717,42 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       await loadSponsors();
     } catch (cause) {
       setSponsorSaveError(cause instanceof Error ? cause.message : "Could not save this sponsor.");
+    } finally {
+      setIsSavingSponsor(false);
+    }
+  };
+
+  const verifySponsor = async (sponsor: Sponsor) => {
+    if (!functions) {
+      setSponsorSaveError("Sponsors are unavailable right now.");
+      return;
+    }
+    setIsSavingSponsor(true);
+    setSponsorSaveError("");
+    try {
+      const save = httpsCallable<{
+        id: string;
+        companyName: string;
+        contactPerson: string;
+        email: string;
+        amount: number;
+        status: Sponsor["status"];
+        logoSubmitted: boolean;
+        inKindContribution: string;
+      }, {id: string}>(functions, "saveEventSponsor");
+      await save({
+        id: sponsor.id,
+        companyName: sponsor.companyName,
+        contactPerson: sponsor.contactPerson,
+        email: sponsor.email,
+        amount: sponsor.amount,
+        status: "Confirmed",
+        logoSubmitted: sponsor.logoSubmitted,
+        inKindContribution: sponsor.inKindContribution ?? "",
+      });
+      await loadSponsors();
+    } catch (cause) {
+      setSponsorSaveError(cause instanceof Error ? cause.message : "Could not verify this sponsor.");
     } finally {
       setIsSavingSponsor(false);
     }
@@ -559,7 +786,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     return matchesSearch && matchesTab && matchesCategory;
   });
 
-  const filteredDonations = donations.filter((item) => {
+  const searchedDonations = donations.filter((item) => {
     const matchesSearch =
       item.donorName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.donorEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -567,772 +794,330 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       item.paymentReference.toLowerCase().includes(searchTerm.toLowerCase());
     return matchesSearch;
   });
+  const donationCurrencies = Array.from(new Set(donations.map((item) => item.currency).filter(Boolean))).sort();
+  const filteredDonations = searchedDonations.filter((item) => donationCurrencyFilter === "all" || item.currency === donationCurrencyFilter);
+  // Totals count verified money only; pending M-Pesa entries are listed but not yet counted.
+  const donationTotals = filteredDonations.filter((item) => item.isTest !== true && item.paymentStatus === "verified").reduce<Record<string, {amount: number; count: number}>>((totals, item) => {
+    const total = totals[item.currency] ?? {amount: 0, count: 0};
+    total.amount += item.amount;
+    total.count += 1;
+    totals[item.currency] = total;
+    return totals;
+  }, {});
   const filteredSponsorInquiries = sponsorInquiries.filter((item) => {
     const query = searchTerm.toLowerCase();
     return [item.contactName, item.organization, item.contactEmail, item.contactPhone, item.supportMessage, item.status]
       .some((value) => value.toLowerCase().includes(query));
   });
-  const verifiedDonationCount = donations.length;
+  const resetAdminPages = () => {
+    setRegistrationPage(1);
+    setSponsorPage(1);
+    setInquiryPage(1);
+    setDonationPage(1);
+  };
+  useEffect(() => {
+    resetAdminPages();
+  }, [searchTerm, activeTab, selectedCategory, donationCurrencyFilter]);
+  const pageRegistrations = paginateRows(filteredData, registrationPage, pageSize);
+  const filteredSponsors = sponsors.filter((item) => {
+    const query = searchTerm.toLowerCase();
+    return [item.companyName, item.contactPerson, item.email, item.status]
+      .some((value) => value.toLowerCase().includes(query));
+  });
+  const pageSponsors = paginateRows(filteredSponsors, sponsorPage, pageSize);
+  const pageInquiries = paginateRows(filteredSponsorInquiries, inquiryPage, pageSize);
+  const pageDonations = paginateRows(filteredDonations, donationPage, pageSize);
+  const renderRegistrationActions = (item: Registration) => (
+    <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${item.fullName}`} className="grid h-8 w-8 place-items-center rounded-md border border-[#CBD4DA] text-[#2C6E9E] hover:bg-[#F1F4F7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2C6E9E]"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-44 rounded-md border border-[#DDE3E8] bg-white p-1 text-[#1F3A52] shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => setSelectedParticipant(item)}>View details</DropdownMenuItem>{item.registrationStatus !== "cancelled" && item.paymentStatus === "pending" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void verifyFromMenu(item)}>{reconcilingPayment === `admin:${item.id}` ? "Verifying…" : "Verify payment"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && item.paymentStatus === "verified" && (item.paymentMethod === "admin_confirmed" || item.paymentMethod === "school_sponsored") && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void markRegistrationUnpaid(item)}>{reconcilingPayment === `admin:${item.id}` ? "Saving…" : "Mark unpaid"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && <><DropdownMenuSeparator className="my-1 h-px bg-[#DDE3E8]" /><DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={`${menuItemClass} text-[#A33C35]`} onSelect={() => void cancelRegistration(item)}>Cancel registration</DropdownMenuItem></>}</DropdownMenuContent></DropdownMenu>
+  );
+  const renderSponsorActions = (sponsor: Sponsor) => (
+    <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${sponsor.companyName}`} className="grid h-8 w-8 place-items-center rounded-md border border-[#CBD4DA] text-[#2C6E9E] hover:bg-[#F1F4F7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2C6E9E]"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-44 rounded-md border border-[#DDE3E8] bg-white p-1 text-[#1F3A52] shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => openSponsorEditor(sponsor)}>View/Edit</DropdownMenuItem>{sponsor.status === "Pledged" && <DropdownMenuItem disabled={isSavingSponsor} className={menuItemClass} onSelect={() => void verifySponsor(sponsor)}>Verify</DropdownMenuItem>}<DropdownMenuSeparator className="my-1 h-px bg-[#DDE3E8]" /><DropdownMenuItem disabled={isSavingSponsor} className={`${menuItemClass} text-[#A33C35]`} onSelect={() => void deleteSponsor(sponsor)}>Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+  );
+  const formatCurrencyAmount = (currency: string, amount: number) => `${currency} ${amount.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+
+  const handleExportExcel = async () => {
+    setExcelExportError("");
+    const date = nairobiFilenameDate();
+    const baseColumns: ExcelColumn[] = [
+      {header: "Name", key: "name", width: 26},
+      {header: "Email", key: "email", width: 32},
+      {header: "Amount", key: "amount", width: 16, kind: "number"},
+      {header: "Currency", key: "currency", width: 12},
+      {header: "Status", key: "status", width: 16},
+      {header: "Date (Nairobi)", key: "date", width: 22, kind: "date"},
+    ];
+    try {
+      if (activeView === "registrations") {
+        const columns: ExcelColumn[] = [
+          ...baseColumns.slice(0, 2),
+          {header: "Age", key: "age", width: 10, kind: "integer"},
+          {header: "Gender", key: "gender", width: 12},
+          {header: "Race Category", key: "category", width: 26},
+          {header: "Registration Tier", key: "tier", width: 26},
+          {header: "Fee", key: "amount", width: 14, kind: "number"},
+          {header: "Currency", key: "currency", width: 12},
+          {header: "Beneficiary School", key: "school", width: 32},
+          {header: "School Representative", key: "representative", width: 26},
+          {header: "Payment Method", key: "method", width: 18},
+          {header: "Receipt", key: "receipt", width: 24},
+          {header: "Status", key: "status", width: 16},
+          {header: "Registered At (Nairobi)", key: "date", width: 24, kind: "date"},
+        ];
+        await downloadExcel({
+          filename: `wahome-race-register-${date}.xlsx`, sheetName: "Race Register", title: "Race Register",
+          columns,
+          rows: filteredData.map((item) => ({
+            name: item.fullName, email: item.email, age: item.age, gender: item.gender || "", category: item.category,
+            tier: formatRegistrationTier(item.registrationTier), amount: item.feeKes ?? "", currency: item.feeKes === null ? "" : "KES", school: item.beneficiarySchoolName,
+            representative: item.schoolRepresentativeName, method: item.paymentMethod || "", receipt: item.paymentReceipt || "",
+            status: item.paymentStatus, date: item.createdAt,
+          })),
+        });
+      } else if (activeView === "sponsors") {
+        await downloadExcel({
+          filename: `wahome-sponsors-${date}.xlsx`, sheetName: "Sponsors", title: "Event Sponsors",
+          columns: [
+            {header: "Organization", key: "organization", width: 34},
+            {header: "Contact Person", key: "contact", width: 26},
+            {header: "Email", key: "email", width: 32},
+            {header: "Amount", key: "amount", width: 16, kind: "number"},
+            {header: "Currency", key: "currency", width: 12},
+            {header: "Status", key: "status", width: 16},
+            {header: "Logo Submitted", key: "logoSubmitted", width: 18},
+          ],
+          rows: sponsors.map((item) => ({
+            organization: item.companyName, contact: item.contactPerson, email: item.email, amount: item.amount,
+            currency: "KES", status: item.status, logoSubmitted: item.logoSubmitted ? "Yes" : "No",
+          })),
+        });
+      } else if (activeView === "inquiries") {
+        await downloadExcel({
+          filename: `wahome-sponsor-enquiries-${date}.xlsx`, sheetName: "Sponsor Enquiries", title: "Sponsor Enquiries",
+          columns: [
+            {header: "Contact Name", key: "contact", width: 26},
+            {header: "Organization", key: "organization", width: 34},
+            {header: "Email", key: "email", width: 32},
+            {header: "Phone", key: "phone", width: 20},
+            {header: "Support Message", key: "message", width: 60},
+            {header: "Status", key: "status", width: 16},
+            {header: "Submitted At (Nairobi)", key: "date", width: 24, kind: "date"},
+          ],
+          rows: filteredSponsorInquiries.map((item) => ({
+            contact: item.contactName, organization: item.organization, email: item.contactEmail, phone: item.contactPhone,
+            message: item.supportMessage, status: item.status, date: item.submittedAt,
+          })),
+        });
+      } else if (activeView === "donations") {
+        await downloadExcel({
+          filename: `wahome-donations-${date}.xlsx`, sheetName: "General Donations", title: "General Donations",
+          columns: [
+            {header: "Donor Name", key: "name", width: 28},
+            {header: "Email", key: "email", width: 32},
+            {header: "Amount", key: "amount", width: 16, kind: "number"},
+            {header: "Currency", key: "currency", width: 12},
+            {header: "Payment Provider", key: "provider", width: 20},
+            {header: "Receipt", key: "receipt", width: 24},
+            {header: "Reference", key: "reference", width: 28},
+            {header: "Status", key: "status", width: 16},
+            {header: "Created At (Nairobi)", key: "date", width: 24, kind: "date"},
+          ],
+          rows: filteredDonations.map((item) => ({
+            name: item.donorName, email: item.donorEmail, amount: item.amount, currency: item.currency,
+            provider: item.paymentProvider, receipt: item.paymentReceipt, reference: item.paymentReference,
+            status: item.paymentStatus, date: item.createdAt,
+          })),
+        });
+      }
+    } catch (cause) {
+      setExcelExportError(cause instanceof Error ? cause.message : "Could not create the Excel workbook.");
+    }
+  };
+
+  const openSettings = () => {
+    if (activeView !== "settings") previousViewRef.current = activeView;
+    setIsAddUserOpen(false);
+    setActiveView("settings");
+  };
+  const returnFromSettings = () => setActiveView(previousViewRef.current === "settings" ? "registrations" : previousViewRef.current);
+  // Escape closes the topmost dialog first (donation, sponsor, participant), then the mobile navigation drawer.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (selectedDonation) setSelectedDonation(null);
+      else if (sponsorEditorOpen && !isSavingSponsor) setSponsorEditorOpen(false);
+      else if (selectedParticipant) setSelectedParticipant(null);
+      else if (mobileMenuOpen) setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedDonation, sponsorEditorOpen, isSavingSponsor, selectedParticipant, mobileMenuOpen]);
+
+  const refreshCurrentView = () => {
+    if (activeView === "donations") void loadDonations(showTestRecords);
+    else if (activeView === "registrations") void loadRegistrations();
+    else if (activeView === "sponsors") void loadSponsors();
+    else if (activeView === "inquiries") void loadSponsorInquiries();
+  };
+  const currentViewIsLoading = activeView === "donations" ? isLoadingDonations : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 p-4 md:p-8 font-sans antialiased">
-      <div className="max-w-7xl mx-auto">
-        
-        {/* Top Header */}
-        <div className="flex flex-col md:flex-row md:items-start justify-between pb-6 border-b border-slate-200 gap-4">
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-3">
-              <a 
-                href="/" 
-                className="p-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl text-slate-600 transition shadow-xs"
-                title="Return to website"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </a>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Wahome Foundation Admin
-              </h1>
-              <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 py-1 rounded-full">
-                {activeView === "donations" ? "General Donations" : activeView === "inquiries" ? "Sponsor Enquiries" : "Miles for Minds 2027"}
-              </span>
-            </div>
-            <p className="text-sm text-slate-500 mt-1 pl-11">
-              {activeView === "donations" ? "General donor contributions and PayPal payment ledger." : activeView === "inquiries" ? "Incoming sponsorship requests from the event website." : "Event registration portal and PayPal payment ledger."}
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="bg-white p-1 rounded-xl border border-slate-200 shadow-xs flex items-center gap-1">
-                <button
-                  onClick={() => setActiveView("registrations")}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeView === "registrations"
-                      ? "bg-slate-900 text-white font-semibold"
-                      : "text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  Race Register
-                </button>
-                <button
-                  onClick={() => setActiveView("sponsors")}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeView === "sponsors"
-                      ? "bg-slate-900 text-white font-semibold"
-                      : "text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  <Handshake className="w-3.5 h-3.5" />
-                  Sponsors ({sponsors.length})
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveView("inquiries");
-                    void loadSponsorInquiries();
-                  }}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeView === "inquiries"
-                      ? "bg-slate-900 text-white font-semibold"
-                      : "text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  <Mail className="w-3.5 h-3.5" />
-                  Sponsor Enquiries ({sponsorInquiries.length})
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveView("donations");
-                    void loadDonations();
-                  }}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
-                    activeView === "donations"
-                      ? "bg-slate-900 text-white font-semibold"
-                      : "text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  <Heart className="w-3.5 h-3.5" />
-                  General Donations ({donations.length})
-                </button>
-              </div>
-
-              {canManageUsers && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminUserError("");
-                    setAdminUserMessage("");
-                    setIsAddUserOpen((open) => !open);
-                  }}
-                  aria-expanded={isAddUserOpen}
-                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  Add User
-                </button>
-              )}
-
-              <button
-                onClick={() => {
-                  const donationExport = activeView === "donations";
-                  const inquiryExport = activeView === "inquiries";
-                  const headers = inquiryExport
-                    ? ["Contact Name", "Organization", "Email", "Phone", "Support Message", "Status", "Submitted At"]
-                    : donationExport
-                      ? ["Donor Name", "Email", "Amount", "Currency", "Payment Provider", "Receipt", "Reference", "Status", "Created At"]
-                      : ["Name", "Age", "Gender", "Email", "Phone", "Race Category", "Registration Tier", "Fee KES", "Beneficiary School", "School Representative", "Payment Method", "Receipt", "Status"];
-                  const rows = inquiryExport
-                    ? sponsorInquiries.map((inquiry) => [inquiry.contactName, inquiry.organization, inquiry.contactEmail, inquiry.contactPhone, inquiry.supportMessage, inquiry.status, inquiry.submittedAt])
-                    : donationExport
-                      ? donations.map((donation) => [donation.donorName, donation.donorEmail, (typeof donation.amount === "number" ? donation.amount : 0).toFixed(2), donation.currency, donation.paymentProvider, donation.paymentReceipt, donation.paymentReference, donation.paymentStatus, donation.createdAt])
-                      : registrations.map((registration) => [registration.fullName, registration.age, registration.gender || "", registration.email, registration.phone, registration.category, registration.registrationTier, registration.feeKes, registration.beneficiarySchoolName, registration.schoolRepresentativeName, registration.paymentMethod || "", registration.paymentReceipt || "", registration.paymentStatus]);
-                  const escapeCsv = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
-                  const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n");
-                  const encodedUri = encodeURI(csvContent);
-                  const link = document.createElement("a");
-                  link.setAttribute("href", encodedUri);
-                  link.setAttribute("download", inquiryExport ? "sponsor_enquiries.csv" : donationExport ? "general_donations.csv" : "miles_for_minds_ledger.csv");
-                  document.body.appendChild(link);
-                  link.click();
-                  link.remove();
-                }}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded-xl text-xs transition shadow-xs"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeView === "donations") {
-                    void loadDonations();
-                  } else if (activeView === "registrations") void loadRegistrations();
-                  else if (activeView === "sponsors") void loadSponsors();
-                  else void loadSponsorInquiries();
-                }}
-                disabled={activeView === "donations" ? isLoadingDonations : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
-                title={activeView === "donations" ? "Refresh general donations" : activeView === "registrations" ? "Refresh participant registrations" : activeView === "sponsors" ? "Refresh event sponsors" : "Refresh sponsor enquiries"}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${(activeView === "donations" ? isLoadingDonations : activeView === "registrations" ? isLoadingRegistrations : activeView === "sponsors" ? isLoadingSponsors : isLoadingInquiries) ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
-            </div>
+    <div className="min-h-screen bg-white text-[#1F3A52] antialiased" style={{fontFamily: "Montserrat, Arial, sans-serif"}}>
+      {mobileMenuOpen && <button type="button" aria-label="Close navigation menu" className="fixed inset-0 z-30 bg-[#10202B]/30 lg:hidden" onClick={() => setMobileMenuOpen(false)} />}
+      <div className="flex min-h-screen">
+        <aside className={`${mobileMenuOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden"} w-64 shrink-0 flex-col border-r border-[#DDE3E8] bg-white lg:sticky lg:top-0 lg:flex lg:h-screen`}>
+          <div className="flex h-16 items-center border-b border-[#DDE3E8] px-5">
+            <img src={mainLogo} alt="Wahome Foundation" className="h-auto w-44" />
+            <button type="button" aria-label="Close navigation menu" className="ml-auto rounded border border-[#DDE3E8] p-1.5 text-[#5B6670] lg:hidden" onClick={() => setMobileMenuOpen(false)}><X className="h-4 w-4" /></button>
           </div>
-
-          <div className="flex items-center self-end md:self-auto">
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign out
-            </button>
+          <nav aria-label="Dashboard navigation" className="flex-1 space-y-1 p-3">
+            <button type="button" aria-current={activeView === "registrations" ? "page" : undefined} onClick={() => { setActiveView("registrations"); setMobileMenuOpen(false); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "registrations" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Users className="h-4 w-4" /><span className="flex-1 whitespace-nowrap">Registrations</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{registrationLoadError ? "—" : registrations.length}</span></button>
+            <button type="button" aria-current={activeView === "sponsors" ? "page" : undefined} onClick={() => { setActiveView("sponsors"); setMobileMenuOpen(false); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "sponsors" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Handshake className="h-4 w-4" /><span className="flex-1">Sponsors</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{sponsorLoadError ? "—" : sponsors.length}</span></button>
+            <button type="button" aria-current={activeView === "inquiries" ? "page" : undefined} onClick={() => { setActiveView("inquiries"); setMobileMenuOpen(false); void loadSponsorInquiries(); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "inquiries" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Mail className="h-4 w-4" /><span className="flex-1">Sponsor Enquiries</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{inquiryLoadError ? "—" : sponsorInquiries.length}</span></button>
+            <button type="button" aria-current={activeView === "donations" ? "page" : undefined} onClick={() => { setActiveView("donations"); setMobileMenuOpen(false); void loadDonations(showTestRecords); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "donations" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Heart className="h-4 w-4" /><span className="flex-1">General Donations</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{donationLoadError ? "—" : donations.length}</span></button>
+            <button type="button" aria-current={activeView === "reports" ? "page" : undefined} onClick={() => { setActiveView("reports"); setMobileMenuOpen(false); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "reports" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><PieChart className="h-4 w-4" /><span>Reports</span></button>
+          </nav>
+          <div className="border-t border-[#DDE3E8] p-3">
+            <a href="/" title="Return to website" className="mt-2 flex min-h-9 items-center gap-3 px-3 text-xs text-[#5B6670] hover:text-[#2C6E9E]"><ArrowLeft className="h-4 w-4" />Return to website</a>
           </div>
-        </div>
-        {isAddUserOpen && canManageUsers && (
-          <section aria-labelledby="add-admin-user-heading" className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <h2 id="add-admin-user-heading" className="text-base font-bold text-slate-900">Add an admin user</h2>
-                <p className="mt-1 text-xs text-slate-500">They’ll receive an email to set their password. New accounts can access the admin dashboard.</p>
+        </aside>
+        <div className="min-w-0 flex-1">
+          <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-3 border-b border-[#DDE3E8] bg-white px-4 md:px-7">
+            <div className="flex min-w-0 items-center gap-3">
+              <button type="button" aria-label="Open navigation menu" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)} className="grid h-9 w-9 shrink-0 place-items-center border border-[#DDE3E8] text-[#1F3A52] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2C6E9E] lg:hidden"><Menu className="h-4 w-4" /></button>
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-semibold text-[#1F3A52] md:text-lg">{activeView === "settings" ? "Settings" : activeView === "donations" ? "General Donations" : activeView === "inquiries" ? "Sponsor Enquiries" : activeView === "reports" ? "Reports" : activeView === "sponsors" ? "Sponsors" : "Registrations"}</h1>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsAddUserOpen(false)}
-                aria-label="Close Add User form"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
-            <form onSubmit={(event) => void handleCreateAdminUser(event)} className="grid grid-cols-1 items-end gap-3 md:grid-cols-4">
-              <label className="block text-xs font-semibold text-slate-700">
-                Name
-                <input
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  autoComplete="name"
-                  value={newAdminName}
-                  onChange={(event) => setNewAdminName(event.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
-                />
-              </label>
-              <label className="block text-xs font-semibold text-slate-700">
-                Email
-                <input
-                  required
-                  type="email"
-                  maxLength={254}
-                  autoComplete="email"
-                  value={newAdminEmail}
-                  onChange={(event) => setNewAdminEmail(event.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
-                />
-              </label>
-              <label className="block text-xs font-semibold text-slate-700">
-                Role
-                <select
-                  value={newAdminRole}
-                  onChange={(event) => setNewAdminRole(event.target.value as "staff" | "superadmin")}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:border-emerald-600 focus:outline-none"
-                >
-                  <option value="staff">Staff</option>
-                  {canCreateSuperadmin && <option value="superadmin">Superadmin</option>}
-                </select>
-              </label>
-              <button
-                type="submit"
-                disabled={isCreatingAdminUser}
-                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                {isCreatingAdminUser ? "Adding user…" : "Create account"}
-              </button>
-            </form>
-            {adminUserMessage && <p role="status" className="mt-3 text-sm text-emerald-700">{adminUserMessage}</p>}
-            {adminUserError && <p role="alert" className="mt-3 text-sm text-red-700">{adminUserError}</p>}
-            {pendingSetupEmail && (
-              <button
-                type="button"
-                onClick={() => void handleResendSetupEmail()}
-                disabled={isResendingSetupEmail}
-                className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-              >
-                {isResendingSetupEmail ? "Sending…" : "Resend password setup email"}
-              </button>
-            )}
+            <div className="flex min-w-0 shrink-0 items-center gap-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label="Account menu" className="grid h-9 w-9 place-items-center rounded-full bg-[#2C6E9E] text-sm font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2C6E9E]"><UserRound size={18} aria-hidden="true" /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-56 rounded-md border border-[#DDE3E8] bg-white p-1 text-[#1F3A52] shadow-md">
+                  <DropdownMenuLabel className="px-2 py-1.5 text-xs font-normal text-[#5B6670]"><span className="block truncate">{auth?.currentUser?.email || "Admin"}</span></DropdownMenuLabel>
+                  <DropdownMenuSeparator className="my-1 h-px bg-[#DDE3E8]" />
+                  <DropdownMenuItem onSelect={() => openSettings()} className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-[13px] outline-none hover:bg-[#F7F8F9] focus:bg-[#F7F8F9]"><SettingsIcon className="h-4 w-4" />Settings</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void handleSignOut()} className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-[13px] outline-none hover:bg-[#F7F8F9] focus:bg-[#F7F8F9]">Sign out</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </header>
+          <main className="mx-auto w-full max-w-screen-2xl px-4 py-5 md:px-7 md:py-7">
+        {activeView === "settings" && <section aria-label="Settings" className="admin-list-view">
+          <div className="admin-view-heading"><div><p>Your account and team.</p></div><button type="button" onClick={returnFromSettings} className="admin-quiet-button flex items-center gap-2"><ArrowLeft className="h-3.5 w-3.5" />Back to {previousViewRef.current === "donations" ? "General Donations" : previousViewRef.current === "inquiries" ? "Sponsor Enquiries" : previousViewRef.current === "reports" ? "Reports" : previousViewRef.current === "sponsors" ? "Sponsors" : "Registrations"}</button></div>
+          <section aria-labelledby="settings-account-heading" className="admin-settings-section"><h3 id="settings-account-heading" className="admin-section-title">Your account</h3><dl className="admin-detail-grid"><div><dt className="text-xs font-medium text-[#5B6670]">Name</dt><dd className="mt-1 text-[#1F3A52]">{auth?.currentUser?.displayName || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Email</dt><dd className="mt-1 break-all text-[#1F3A52]">{auth?.currentUser?.email || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Role</dt><dd className="mt-1 text-[#1F3A52]">{isCheckingUserAccess ? "Checking…" : accountRole === "superadmin" ? "Superadmin" : accountRole === "staff" ? "Staff" : "—"}</dd></div></dl></section>
+          <section aria-labelledby="settings-team-heading" className="admin-settings-section"><h3 id="settings-team-heading" className="admin-section-title">Team</h3><p className="mt-1 text-xs text-[#5B6670]">Only authorized admins can add team members.</p>
+            {isCheckingUserAccess ? <p role="status" className="admin-state-message">Checking permissions…</p> : canManageUsers ? <button type="button" onClick={() => { setAdminUserError(""); setAdminUserMessage(""); setIsAddUserOpen((open) => !open); }} aria-expanded={isAddUserOpen} className="admin-primary-button mt-3 flex items-center gap-2"><UserPlus className="h-3.5 w-3.5" />{isAddUserOpen ? "Close Add User" : "Add User"}</button> : <p role="status" className="admin-note mt-3">You don't have permission to manage users.</p>}{canManageUsers && <div className="mt-4">{isLoadingTeam ? <p role="status" className="admin-state-message">Loading team…</p> : teamError ? <p role="alert" className="admin-state-message">{teamError}</p> : adminTeam.length === 0 ? <p className="admin-state-message">No team members found.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>{paginateRows(adminTeam, teamPage, pageSize).map((member) => <tr key={member.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={member.displayName}>{member.displayName}</span></td><td><span className="admin-cell-truncate" title={member.email}>{member.email}</span></td><td>{member.role === "superadmin" ? "Superadmin" : "Staff"}</td></tr>)}</tbody></table></div></>}</div>}
           </section>
-        )}
-        {signOutError && <p role="alert" className="mt-3 text-right text-sm text-red-600">{signOutError}</p>}
-        {paymentRecoveryError && <p role="alert" className="mt-3 text-right text-sm text-red-600">{paymentRecoveryError}</p>}
-        {/* Seamless Horizontal Divider Stat Banner (Replaces AI Boxes) */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 mt-6 shadow-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 gap-4 sm:gap-0">
-            
-            <div className="sm:px-6 first:pl-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-1">
-                <Target className="w-4 h-4 text-emerald-600" /> Attendance Capacity
-              </div>
-              <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                {registrations.length} <span className="text-xs font-normal text-slate-400">/ {EVENT_CAPACITY} Limit</span>
-              </div>
-              <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2.5 overflow-hidden">
-                <div 
-                  className="bg-emerald-600 h-1.5 rounded-full" 
-                  style={{ width: `${(registrations.length / EVENT_CAPACITY) * 100}%` }}
-                ></div>
-              </div>
-            </div>
-
-            <div className="sm:px-6 pt-4 sm:pt-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-1">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" /> Ticket Revenue
-              </div>
-              <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                KSh {ticketRevenue.toLocaleString()}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                {verifiedCount} confirmed registrations
-              </p>
-            </div>
-
-            <div className="sm:px-6 pt-4 sm:pt-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-1">
-                <Building className="w-4 h-4 text-blue-600" /> Sponsorship Raised
-              </div>
-              <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                KSh {sponsorshipTotal.toLocaleString()}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                {sponsors.filter(s => s.status === 'Confirmed').length} corporate partners
-              </p>
-            </div>
-
-            <div className="sm:px-6 pt-4 sm:pt-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-1">
-                <PieChart className="w-4 h-4 text-amber-600" /> Total Funds
-              </div>
-              <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                KSh {totalFunds.toLocaleString()}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Combined ticket & sponsor capital
-              </p>
-            </div>
-
-          </div>
-        </div>
-
-        {/* Dynamic Section Content */}
-        {activeView === "registrations" ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 mt-6 shadow-xs">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-100">
-              <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
-                <button
-                  onClick={() => setActiveTab("all")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    activeTab === "all"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  All ({registrations.length})
-                </button>
-                <button
-                  onClick={() => setActiveTab("verified")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    activeTab === "verified"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Confirmed ({verifiedCount})
-                </button>
-                <button
-                  onClick={() => setActiveTab("pending")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    activeTab === "pending"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Pending ({pendingCount})
+        </section>}
+        {activeView === "settings" && isAddUserOpen && canManageUsers && <section aria-labelledby="add-admin-user-heading" className="admin-form admin-settings-section mt-5"><div className="mb-4 flex items-start justify-between gap-4"><div><h2 id="add-admin-user-heading" className="admin-section-title">Add an admin user</h2><p className="mt-1 text-xs text-[#5B6670]">They’ll receive an email to set their password. New accounts can access the admin dashboard.</p></div><button type="button" onClick={() => setIsAddUserOpen(false)} aria-label="Close Add User form" className="admin-icon-button"><X className="h-4 w-4" /></button></div>
+          <form onSubmit={(event) => void handleCreateAdminUser(event)} className="grid grid-cols-1 items-end gap-3 md:grid-cols-4"><label>Name<input required minLength={2} maxLength={120} autoComplete="name" value={newAdminName} onChange={(event) => setNewAdminName(event.target.value)} /></label><label>Email<input required type="email" maxLength={254} autoComplete="email" value={newAdminEmail} onChange={(event) => setNewAdminEmail(event.target.value)} /></label><label>Role<select value={newAdminRole} onChange={(event) => setNewAdminRole(event.target.value as "staff" | "superadmin")}><option value="staff">Staff</option>{canCreateSuperadmin && <option value="superadmin">Superadmin</option>}</select></label><button type="submit" disabled={isCreatingAdminUser} className="admin-primary-button flex items-center justify-center gap-2 disabled:opacity-60"><UserPlus className="h-3.5 w-3.5" />{isCreatingAdminUser ? "Adding user…" : "Create account"}</button></form>
+          {adminUserMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{adminUserMessage}</p>}{adminUserError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{adminUserError}</p>}{pendingSetupEmail && <button type="button" onClick={() => void handleResendSetupEmail()} disabled={isResendingSetupEmail} className="admin-secondary-button mt-3 disabled:opacity-60">{isResendingSetupEmail ? "Sending…" : "Resend password setup email"}</button>}
+        </section>}
+        {activeView === "settings" && canManageUsers && !isLoadingTeam && !teamError && adminTeam.length > 0 && <div className="admin-settings-section mt-4"><Pagination total={adminTeam.length} page={teamPage} pageSize={pageSize} onPageChange={setTeamPage} onPageSizeChange={setPageSize} /></div>}
+        {activeView !== "settings" && signOutError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{signOutError}</p>}
+        {activeView !== "settings" && paymentRecoveryError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{paymentRecoveryError}</p>}
+        {excelExportError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{excelExportError}</p>}
+          {activeView === "sponsors" && <div className="admin-stat-strip admin-stat-strip-compact" aria-label="Sponsor summary">
+              <div className="admin-stat"><p className="admin-stat-label">Confirmed</p><p className="admin-stat-value">{confirmedSponsors.length} confirmed · KES {formatKsh(confirmedSponsors.reduce((sum, sponsor) => sum + sponsor.amount, 0))}.00</p></div>
+              <div className="admin-stat"><p className="admin-stat-label">Pledged</p><p className="admin-stat-value">{pledgedSponsors.length} pledged · KES {formatKsh(pledgedSponsors.reduce((sum, sponsor) => sum + sponsor.amount, 0))}.00</p></div>
+          </div>}
+                    {activeView === "donations" && <section className="admin-donation-summary mt-5" aria-label="Verified donations summary"><p className="admin-stat-label">Verified donations</p><div className="admin-currency-totals">{Object.entries(donationTotals).length === 0 ? <p className="admin-state-message">No verified donations match these filters.</p> : Object.entries(donationTotals).map(([currency, total]) => <div key={currency} className="admin-currency-total"><p className="admin-stat-value">{formatCurrencyAmount(currency, total.amount)} <span>· {total.count.toLocaleString("en-US")} {total.count === 1 ? "donation" : "donations"}</span></p></div>)}</div></section>}
+          {activeView === "registrations" && <>
+          <div className="flex justify-start mt-5"><SegmentedControl label="Registrations view" options={[{value: "list", label: "Registrations"}, {value: "summary", label: "Summary"}]} value={registrationsView} onChange={setRegistrationsView} /></div>
+          {registrationsView === "summary" && <section aria-label="Registrations by category" className="admin-category-breakdown mt-5"><h3>Registrations by category</h3>{Object.keys(registrationsByCategory).length === 0 ? <p className="admin-state-message">No registrations to summarize.</p> : <div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Category</th><th className="numeric">Total</th><th className="numeric">Confirmed</th><th className="numeric">Pending</th></tr></thead><tbody>{Object.entries(registrationsByCategory).map(([category, count]) => <tr key={category}><td>{category}</td><td className="numeric">{count.total}</td><td className="numeric">{count.confirmed}</td><td className="numeric">{count.pending}</td></tr>)}</tbody><tfoot><tr><th scope="row">All categories</th><td className="numeric">{categoryTotals.total}</td><td className="numeric">{categoryTotals.confirmed}</td><td className="numeric">{categoryTotals.pending}</td></tr></tfoot></table></div>}</section>}
+          {registrationsView === "list" && <section className="admin-list-view mt-5" aria-label="Race registrations">
+          <div className="admin-toolbar-stack"><div className="admin-tabs-row"><div className="flex flex-wrap gap-3 text-[11px]">{([['all', `All (${registrations.length})`], ['verified', `Confirmed (${verifiedCount})`], ['pending', `Pending (${pendingCount})`]] as const).map(([tab,label]) => <button key={tab} type="button" onClick={() => setActiveTab(tab)} aria-pressed={activeTab === tab} className={`border-b-2 px-1 py-2 ${activeTab === tab ? 'border-[#2C6E9E] font-semibold text-[#1F3A52]' : 'border-transparent text-[#5B6670]'}`}>{label}</button>)}</div></div><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search registrations" placeholder="Search name or phone" value={searchTerm} onChange={setSearchTerm} /><div className="admin-field"><span className="admin-field-label">Category</span><select aria-label="Filter by race category" value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)} className="admin-filter-select"><option value="all">All categories</option><option value="Children's Fun Run">Children's Fun Run</option><option value="5KM Run/Walk">5KM Run/Walk</option><option value="10KM Run">10KM Run</option><option value="21KM Half Marathon">21KM Half Marathon</option></select></div><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>
+          {isLoadingRegistrations ? <p role="status" className="admin-state-message">Loading registrations…</p> : registrationLoadError ? <div role="alert" className="admin-state-message">{registrationLoadError}</div> : filteredData.length === 0 ? <p className="admin-state-message">No registration entries match these filters.</p> : <><div className="admin-data-table-wrap hidden md:block"><table className="admin-data-table"><thead><tr><th>Name</th><th>Email / phone</th><th>Age / gender</th><th>Category / tier</th><th className="numeric">Fee</th><th>Receipt</th><th className="admin-col-status">Status</th><th>Registered</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageRegistrations.map((item) => <tr key={item.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={item.fullName}>{item.fullName}</span>{item.beneficiarySchoolName && <span className="admin-cell-truncate admin-cell-sub" title={`${item.beneficiarySchoolName} · ${item.schoolRepresentativeName}`}>{item.beneficiarySchoolName} · {item.schoolRepresentativeName}</span>}</td><td><span className="admin-cell-truncate" title={item.email}>{item.email}</span><span className="admin-cell-truncate admin-cell-sub" title={item.phone}>{item.phone}</span></td><td>{item.age}{item.gender ? ` · ${item.gender}` : ""}</td><td><span className="admin-cell-truncate" title={item.category}>{item.category}</span><span className="admin-cell-truncate admin-cell-sub" title={formatRegistrationTier(item.registrationTier)}>{formatRegistrationTier(item.registrationTier)}</span></td><td className="numeric">{item.feeKes === null ? "—" : item.feeKes === 0 ? "Free" : `KES ${formatKsh(item.feeKes)}.00`}</td><td><span className="admin-cell-truncate" title={item.paymentReceipt || "No receipt"}>{item.paymentReceipt || "—"}</span></td><td className="admin-col-status"><span className="admin-status" data-status={item.registrationStatus === "cancelled" ? "cancelled" : item.paymentStatus}>{item.registrationStatus === "cancelled" ? "Cancelled" : item.paymentStatus === "verified" ? item.feeKes === 0 ? "School entry confirmed" : "Payment confirmed" : item.paymentStatus}</span>{item.paymentError && <span className="admin-cell-truncate admin-cell-sub text-[#A33C35]" role="status" title={item.paymentError}>{item.paymentError}</span>}</td><td>{formatAdminDate(item.createdAt)}</td><td className="admin-col-actions">{renderRegistrationActions(item)}</td></tr>)}</tbody></table></div><div className="admin-card-list md:hidden">{pageRegistrations.map((item) => (
+<article key={item.id} className="admin-item-card">
+<div className="admin-item-card-head"><span className="admin-item-card-title" title={item.fullName}>{item.fullName}</span><span className="admin-status" data-status={item.registrationStatus === "cancelled" ? "cancelled" : item.paymentStatus}>{item.registrationStatus === "cancelled" ? "Cancelled" : item.paymentStatus === "verified" ? item.feeKes === 0 ? "School entry confirmed" : "Payment confirmed" : item.paymentStatus}</span></div>
+<p className="admin-item-card-meta">{item.category} · {formatRegistrationTier(item.registrationTier)}</p>
+<div className="admin-item-card-foot"><span className="numeric">{item.feeKes === null ? "—" : item.feeKes === 0 ? "Free" : `KES ${formatKsh(item.feeKes)}.00`}</span><span>{formatAdminDate(item.createdAt)}</span>{renderRegistrationActions(item)}</div>
+</article>))}</div><Pagination total={filteredData.length} page={registrationPage} pageSize={pageSize} onPageChange={setRegistrationPage} onPageSizeChange={setPageSize} /></>}
+        </section>}</>}
+        {activeView === "donations" && <section className="admin-list-view mt-5" aria-label="General donations"><div className="admin-view-heading admin-view-heading-bare"><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search donations" placeholder="Search donor or email" value={searchTerm} onChange={setSearchTerm} /><div className="admin-field"><span className="admin-field-label">Currency</span><select aria-label="Filter donations by currency" value={donationCurrencyFilter} onChange={(event) => setDonationCurrencyFilter(event.target.value)} className="admin-filter-select"><option value="all">All currencies</option>{donationCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}</select></div><label className="admin-toggle" style={{marginTop: 19}}><input type="checkbox" checked={showTestRecords} onChange={(event) => { setShowTestRecords(event.target.checked); void loadDonations(event.target.checked); }} />Show test records</label><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>{isLoadingDonations ? <p role="status" className="admin-state-message">Loading general donations…</p> : donationLoadError ? <div role="alert" className="admin-state-message">{donationLoadError}</div> : filteredDonations.length === 0 ? <p className="admin-state-message">{searchTerm || donationCurrencyFilter !== "all" ? "No donations match these filters." : "No donations found."}</p> : <>{donationActionError && <p role="alert" className="admin-state-message">{donationActionError}</p>}<div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Donor</th><th>Email</th><th className="numeric">Amount</th><th>Currency</th><th>Provider</th><th>Receipt / reference</th><th className="admin-col-status">Status</th><th>Created</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageDonations.map((donation) => <tr key={donation.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={donation.donorName}>{donation.donorName}{donation.isTest === true && <span className="admin-test-label">Test</span>}</span></td><td><span className="admin-cell-truncate" title={donation.donorEmail}>{donation.donorEmail || "—"}</span></td><td className="numeric">{(typeof donation.amount === "number" ? donation.amount : 0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td>{donation.currency}</td><td>{donation.paymentProvider || "—"}</td><td><span className="admin-cell-truncate" title={donation.paymentReceipt || donation.paymentReference}>{donation.paymentReceipt || donation.paymentReference}</span></td><td className="admin-col-status"><span className="admin-status" data-status={donation.paymentStatus}>{donation.paymentStatus}</span></td><td>{formatAdminDate(donation.createdAt)}</td><td className="admin-col-actions"><DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${donation.donorName}`} className="grid h-8 w-8 place-items-center rounded-md border border-[#CBD4DA] text-[#2C6E9E] hover:bg-[#F1F4F7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2C6E9E]"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-44 rounded-md border border-[#DDE3E8] bg-white p-1 text-[#1F3A52] shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => setSelectedDonation(donation)}>View details</DropdownMenuItem>{!isPayPalDonation(donation) && donation.paymentStatus !== "verified" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void changeDonationStatus(donation, "confirmGeneralDonation", `Confirm ${formatCurrencyAmount(donation.currency, donation.amount)} from ${donation.donorName} as received? Only do this once the ${donation.paymentProvider || "payment"} payment has been checked.`)}>{reconcilingPayment === `donation:${donation.id}` ? "Verifying…" : "Verify payment"}</DropdownMenuItem>}{!isPayPalDonation(donation) && donation.paymentStatus === "verified" && donation.paymentMethod === "admin_confirmed" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void changeDonationStatus(donation, "unconfirmGeneralDonation", `Mark ${donation.donorName}'s donation as unpaid? It will be removed from the verified totals.`)}>{reconcilingPayment === `donation:${donation.id}` ? "Saving…" : "Mark unpaid"}</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></td></tr>)}</tbody></table></div><Pagination total={filteredDonations.length} page={donationPage} pageSize={pageSize} onPageChange={setDonationPage} onPageSizeChange={setPageSize} /></>}</section>}
+        {activeView === "sponsors" && <section className="admin-list-view mt-5" aria-label="Sponsors"><div className="admin-view-heading admin-view-heading-bare"><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search sponsors" placeholder="Search company or contact" value={searchTerm} onChange={setSearchTerm} /><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button><button type="button" onClick={() => openSponsorEditor()} className="admin-primary-button">Add sponsor</button></div></div></div>{sponsorSaveError && <div role="alert" className="admin-note">{sponsorSaveError}</div>}{isLoadingSponsors ? <p role="status" className="admin-state-message">Loading sponsors…</p> : sponsorLoadError ? <div role="alert" className="admin-state-message">{sponsorLoadError}</div> : sponsors.length === 0 ? <p className="admin-state-message">No event sponsors yet. Add a sponsor to start the list.</p> : filteredSponsors.length === 0 ? <p className="admin-state-message">No sponsors match this search.</p> : <><div className="admin-data-table-wrap hidden md:block"><table className="admin-data-table"><thead><tr><th>Organization</th><th>Contact person</th><th>Email</th><th className="numeric">Amount (KES)</th><th>Other contribution (in kind)</th><th className="admin-col-status">Status</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageSponsors.map((sponsor) => <tr key={sponsor.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={sponsor.companyName}>{sponsor.companyName}</span></td><td><span className="admin-cell-truncate" title={sponsor.contactPerson}>{sponsor.contactPerson}</span></td><td><span className="admin-cell-truncate" title={sponsor.email}>{sponsor.email}</span></td><td className="numeric">{formatKsh(sponsor.amount)}.00</td><td><span className="admin-cell-truncate" title={sponsor.inKindContribution || undefined}>{sponsor.inKindContribution || "—"}</span></td><td className="admin-col-status"><span className="admin-status" data-status={sponsor.status.toLowerCase()}>{sponsor.status}</span></td><td className="admin-col-actions">{renderSponsorActions(sponsor)}</td></tr>)}</tbody></table></div><div className="admin-card-list md:hidden">{pageSponsors.map((sponsor) => (
+<article key={sponsor.id} className="admin-item-card">
+<div className="admin-item-card-head"><span className="admin-item-card-title" title={sponsor.companyName}>{sponsor.companyName}</span><span className="admin-status" data-status={sponsor.status.toLowerCase()}>{sponsor.status}</span></div>
+<p className="admin-item-card-meta">{sponsor.contactPerson} · {sponsor.email}</p>
+<div className="admin-item-card-foot"><span className="numeric">KES {formatKsh(sponsor.amount)}.00</span><span>{sponsor.inKindContribution || "—"}</span>{renderSponsorActions(sponsor)}</div>
+</article>))}</div><Pagination total={filteredSponsors.length} page={sponsorPage} pageSize={pageSize} onPageChange={setSponsorPage} onPageSizeChange={setPageSize} /></>}</section>}
+        {activeView === "inquiries" && <section className="admin-list-view mt-5" aria-label="Sponsor enquiries"><div className="admin-view-heading admin-view-heading-bare"><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search sponsor enquiries" placeholder="Search contact, organization, or message" value={searchTerm} onChange={setSearchTerm} /><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>{isLoadingInquiries ? <p role="status" className="admin-state-message">Loading sponsor enquiries…</p> : inquiryLoadError ? <div role="alert" className="admin-state-message">{inquiryLoadError}</div> : filteredSponsorInquiries.length === 0 ? <p className="admin-state-message">{sponsorInquiries.length === 0 ? "No sponsor enquiries have been submitted yet." : "No enquiries match this search."}</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Contact</th><th>Organization</th><th>Email / phone</th><th>Support message</th><th>Status</th><th>Submitted</th><th>Reference</th></tr></thead><tbody>{pageInquiries.map((inquiry) => <tr key={inquiry.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={inquiry.contactName}>{inquiry.contactName || "Unnamed contact"}</span></td><td><span className="admin-cell-truncate" title={inquiry.organization}>{inquiry.organization || "—"}</span></td><td><span className="admin-cell-truncate" title={inquiry.contactEmail}>{inquiry.contactEmail || "—"}</span><span className="admin-cell-truncate admin-cell-sub" title={inquiry.contactPhone}>{inquiry.contactPhone}</span></td><td><span className="admin-cell-truncate max-w-[320px]" title={inquiry.supportMessage}>{inquiry.supportMessage || "—"}</span></td><td><span className="admin-status" data-status={(inquiry.status || "new").toLowerCase()}>{inquiry.status || "new"}</span></td><td>{formatAdminDate(inquiry.submittedAt)}</td><td><span className="admin-cell-truncate" title={inquiry.id}>{inquiry.id}</span></td></tr>)}</tbody></table></div><Pagination total={filteredSponsorInquiries.length} page={inquiryPage} pageSize={pageSize} onPageChange={setInquiryPage} onPageSizeChange={setPageSize} /></>}</section>}
+        {activeView === "reports" && <AdminReportsPage />}
+        {selectedDonation && (
+          <div className="admin-modal-overlay">
+            <div role="dialog" aria-modal="true" aria-labelledby="donation-dialog-title" className="admin-form admin-modal-surface max-w-md w-full">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#DDE3E8]">
+                <h2 id="donation-dialog-title" className="text-base font-semibold text-[#1F3A52]">Donation details</h2>
+                <button type="button" onClick={() => setSelectedDonation(null)} className="admin-icon-button" aria-label="Close donation details">
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-
-              <div className="flex items-center gap-3 w-full md:w-auto">
-                <div className="relative w-full md:w-72">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Search name, phone, PayPal receipt..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-600 focus:bg-white transition"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <Filter className="w-4 h-4 text-slate-400" />
-                  <select
-                    value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-emerald-600"
-                  >
-                    <option value="all">All Categories</option>
-                    <option value="Children's Fun Run">Children's Fun Run</option>
-                    <option value="5KM Run/Walk">5KM Run/Walk</option>
-                    <option value="10KM Run">10KM Run</option>
-                    <option value="21KM Half Marathon">21KM Half Marathon</option>
-                  </select>
-                </div>
+              <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 py-5 text-xs text-[#1F3A52]">
+                <dt className="text-[#5B6670]">Donor</dt><dd className="break-all">{selectedDonation.donorName}</dd>
+                <dt className="text-[#5B6670]">Email</dt><dd className="break-all">{selectedDonation.donorEmail || "—"}</dd>
+                <dt className="text-[#5B6670]">Amount</dt><dd>{formatCurrencyAmount(selectedDonation.currency, selectedDonation.amount)}</dd>
+                <dt className="text-[#5B6670]">Provider</dt><dd>{selectedDonation.paymentProvider || "—"}</dd>
+                <dt className="text-[#5B6670]">Status</dt><dd>{selectedDonation.paymentStatus}</dd>
+                <dt className="text-[#5B6670]">Confirmed by</dt><dd>{selectedDonation.paymentMethod === "admin_confirmed" ? "Administrator" : "—"}</dd>
+                <dt className="text-[#5B6670]">Receipt</dt><dd className="break-all">{selectedDonation.paymentReceipt || "—"}</dd>
+                <dt className="text-[#5B6670]">Reference</dt><dd className="break-all">{selectedDonation.paymentReference || "—"}</dd>
+                <dt className="text-[#5B6670]">Created</dt><dd>{formatAdminDate(selectedDonation.createdAt)}</dd>
+              </dl>
+              <div className="flex justify-end pt-4 border-t border-[#DDE3E8]">
+                <button type="button" onClick={() => setSelectedDonation(null)} className="admin-secondary-button">Close</button>
               </div>
-            </div>
-
-            <div className="mt-6 flex flex-col gap-3">
-              {isLoadingRegistrations ? (
-                <div className="py-16 text-center text-slate-500">Loading registrations…</div>
-              ) : registrationLoadError ? (
-                <div role="alert" className="py-10 text-center text-red-700 bg-red-50 rounded-xl border border-red-100">
-                  <p>{registrationLoadError}</p>
-                  <p className="mt-1 text-xs text-red-600">Check that this signed-in account has a staff or superadmin record.</p>
-                </div>
-              ) : filteredData.length === 0 ? (
-                <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  No registration entries found for this event.
-                </div>
-              ) : (
-                filteredData.map((item) => (
-                  <div
-                    key={item.id}
-                    className="bg-slate-50 hover:bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition shadow-xs"
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center font-bold text-sm shrink-0">
-                        <Users className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm font-semibold text-slate-900">
-                            {item.fullName}
-                          </h3>
-                          <span className="bg-slate-200 text-slate-700 text-[10px] font-medium px-2 py-0.5 rounded">
-                            {item.category}
-                          </span>
-                          <span className="bg-blue-100 text-blue-800 text-[10px] font-medium px-2 py-0.5 rounded">{item.registrationTier}</span>
-                          <span className="text-[11px] font-semibold text-slate-600">{item.feeKes === 0 ? "Free" : `KSh ${formatKsh(item.feeKes)}`}</span>
-                          <span className="text-[11px] text-slate-400">Age: {item.age}</span>
-                          {item.gender && <span className="text-[11px] text-slate-400">Gender: {item.gender === "male" ? "Male" : "Female"}</span>}
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
-                          <span>{item.email}</span>
-                          <span>•</span>
-                          <span>{item.phone}</span>
-                          {item.beneficiarySchoolName && <span className="text-blue-700">School: {item.beneficiarySchoolName} · Rep: {item.schoolRepresentativeName}</span>}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between md:justify-end gap-6 pt-3 md:pt-0 border-t md:border-t-0 border-slate-200">
-                      <div className="text-right">
-                        <div className="text-xs text-slate-400 mb-0.5">
-                          {item.paymentMethod ? `${item.paymentMethod === "paypal" ? "PayPal" : item.paymentMethod === "school_sponsored" ? "School sponsored" : item.paymentMethod === "admin_confirmed" ? "Admin confirmed" : item.paymentMethod}: ` : "Payment: "}<span className="font-mono text-slate-800 font-medium">{item.paymentReceipt || "—"}</span>
-                        </div>
-                        {item.paymentStatus === "verified" ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                            <CheckCircle2 className="w-3 h-3" /> {item.feeKes === 0 ? "School entry confirmed" : "Payment confirmed"}
-                          </span>
-                        ) : item.paymentStatus === "failed" ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-full">
-                            Payment failed
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-                            <Clock className="w-3 h-3" /> Pending
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center">
-                        {item.paymentStatus === "pending" && (
-                          <div className="flex flex-wrap items-center justify-end gap-2">
-                            {item.paymentMethod !== "paypal" && <button type="button" onClick={() => void confirmRegistration(item)} disabled={Boolean(reconcilingPayment)} className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
-                              {reconcilingPayment === `admin:${item.id}` ? "Confirming…" : item.feeKes === 0 ? "Confirm school entry" : "Confirm payment"}
-                            </button>}
-                            {item.paymentMethod === "paypal" && <>
-                            {item.paymentMethod === "paypal" && item.paypalOrderId && (
-                              <button
-                                type="button"
-                                onClick={() => void reconcilePayPalPayment(item.id, item.paypalOrderId!)}
-                                disabled={Boolean(reconcilingPayment)}
-                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                                title="Check the existing PayPal order and update this registration if payment completed"
-                              >
-                                {reconcilingPayment === `registration:${item.id}` ? "Checking…" : "Verify PayPal"}
-                              </button>
-                            )}
-                            <input
-                              aria-label={`PayPal capture ID for ${item.fullName}`}
-                              value={paypalCaptureIds[`registration:${item.id}`] ?? ""}
-                              onChange={(event) => setPaypalCaptureIds((current) => ({...current, [`registration:${item.id}`]: event.target.value.toUpperCase()}))}
-                              placeholder="Capture / transaction ID"
-                              className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-mono text-slate-700 placeholder:font-sans placeholder:text-slate-400"
-                              title="Use this if the PayPal payment completed but this registration is still pending"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void reconcileByCaptureId(item.id)}
-                              disabled={Boolean(reconcilingPayment)}
-                              className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                            >
-                            {reconcilingPayment === `capture:registration:${item.id}` ? "Checking…" : "Verify capture"}
-                            </button>
-                          <button
-                            type="button"
-                            onClick={() => void reconcileByCaptureId(item.id, true)}
-                            disabled={Boolean(reconcilingPayment)}
-                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                            title="Find the completed PayPal capture automatically from this saved order"
-                          >
-                            {reconcilingPayment === `auto:registration:${item.id}` ? "Searching…" : "Auto verify"}
-                          </button>
-                            </>}
-                          </div>
-                        )}
-                        <button
-                          onClick={() => setSelectedParticipant(item)}
-                          className="p-2 text-slate-400 hover:text-slate-800 hover:bg-white rounded-lg transition border border-transparent hover:border-slate-200"
-                          title="View Details"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        ) : activeView === "donations" ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 mt-6 shadow-xs">
-            <div className="flex flex-col gap-4 pb-6 border-b border-slate-100">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">General Donations</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">PayPal Donation ledger</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-xs text-slate-500">Confirmed donations</p>
-                  <p className="text-lg font-bold text-slate-900">{verifiedDonationCount}</p>
-                </div>
-              </div>
-
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="relative w-full md:w-72">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Search donor, email, or receipt..."
-                    value={searchTerm}
-                    onChange={(event) => setSearchTerm(event.target.value)}
-                    className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-600 focus:bg-white transition"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-col gap-3">
-              {isLoadingDonations ? (
-                <div className="py-16 text-center text-slate-500">Loading general donations…</div>
-              ) : donationLoadError ? (
-                <div role="alert" className="py-10 text-center text-red-700 bg-red-50 rounded-xl border border-red-100">
-                  <p>{donationLoadError}</p>
-                  <p className="mt-1 text-xs text-red-600">Check that this signed-in account has a staff or superadmin record.</p>
-                </div>
-              ) : filteredDonations.length === 0 ? (
-                <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  {searchTerm ? "No completed donations match your search." : "No completed donations found."}
-                </div>
-              ) : (
-                filteredDonations.map((donation) => (
-                  <div key={donation.id} className="bg-slate-50 hover:bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition shadow-xs">
-                    <div className="flex items-start gap-3.5">
-                      <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 border border-rose-100 flex items-center justify-center shrink-0">
-                        <Heart className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm font-semibold text-slate-900">{donation.donorName}</h3>
-                          <span className="bg-slate-200 text-slate-700 text-[10px] font-medium px-2 py-0.5 rounded">General donation</span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-1">{donation.donorEmail || "Email not provided"}</p>
-                        <p className="text-[11px] text-slate-400 mt-1">{donation.createdAt ? new Date(donation.createdAt).toLocaleString() : "Date unavailable"}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex min-w-0 flex-col gap-3 pt-3 md:pt-0 border-t md:border-t-0 border-slate-200 md:w-[min(100%,34rem)]">
-                      <div className="flex items-center justify-between gap-3 md:justify-end md:gap-6">
-                        <div className="min-w-0 md:text-right">
-                          <p className="text-base font-bold text-slate-900">{donation.currency} {(typeof donation.amount === "number" ? donation.amount : 0).toFixed(2)}</p>
-                          <p className="truncate text-[11px] text-slate-500">{donation.paymentProvider ? `${donation.paymentProvider === "paypal" ? "PayPal" : donation.paymentProvider} · ` : ""}{donation.paymentReceipt || donation.paymentReference}</p>
-                        </div>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full w-fit text-emerald-700 bg-emerald-50 border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Completed
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        ) : activeView === "sponsors" ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 mt-6 shadow-xs">
-            <div className="flex items-center justify-between pb-6 border-b border-slate-100">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Event Partners & Corporate Sponsors</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Track pledged funds and partner logo uploads.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => openSponsorEditor()}
-                className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-semibold transition"
-              >
-                <Plus className="w-4 h-4" />
-                Add Sponsor
-              </button>
-            </div>
-
-            {sponsorSaveError && <p role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{sponsorSaveError}</p>}
-
-            <div className="mt-6 flex flex-col gap-3">
-              {isLoadingSponsors ? (
-                <div className="py-16 text-center text-slate-500">Loading sponsors…</div>
-              ) : sponsorLoadError ? (
-                <div role="alert" className="py-10 text-center text-red-700 bg-red-50 rounded-xl border border-red-100">
-                  <p>{sponsorLoadError}</p>
-                  <p className="mt-1 text-xs text-red-600">Check that this signed-in account has a staff or superadmin record.</p>
-                </div>
-              ) : sponsors.length === 0 ? (
-                <div className="py-16 text-center text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                  No event sponsors yet. Add a sponsor to start the list.
-                </div>
-              ) : sponsors.map((sponsor) => (
-                <div
-                  key={sponsor.id}
-                  className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 flex items-center justify-center font-bold text-sm shrink-0">
-                      <Building className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <h3 className="text-sm font-semibold text-slate-900">
-                          {sponsor.companyName}
-                        </h3>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs text-slate-500 mt-1 flex-wrap">
-                        <span>Contact: {sponsor.contactPerson}</span>
-                        <span>•</span>
-                        <span>{sponsor.email}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between md:justify-end gap-4 pt-3 md:pt-0 border-t md:border-t-0 border-slate-200">
-                    <div className="text-right">
-                      <div className="text-sm font-bold text-slate-900 mb-0.5">
-                        KSh {formatKsh(sponsor.amount)}
-                      </div>
-                      <div className="flex items-center justify-end gap-2 text-xs">
-                        {sponsor.logoSubmitted ? (
-                          <span className="text-emerald-700 text-[10px] font-medium">Logo Uploaded</span>
-                        ) : (
-                          <span className="text-amber-700 text-[10px] font-medium">Logo Pending</span>
-                        )}
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          sponsor.status === "Confirmed" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-700 border border-amber-200"
-                        }`}>
-                          {sponsor.status}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openSponsorEditor(sponsor)}
-                        className="p-2 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg border border-transparent hover:border-slate-200"
-                        title={`Edit ${sponsor.companyName}`}
-                        aria-label={`Edit ${sponsor.companyName}`}
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteSponsor(sponsor)}
-                        className="p-2 text-slate-500 hover:text-red-700 hover:bg-white rounded-lg border border-transparent hover:border-red-200"
-                        title={`Delete ${sponsor.companyName}`}
-                        aria-label={`Delete ${sponsor.companyName}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 mt-6 shadow-xs">
-            <div className="flex flex-col gap-4 pb-6 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Sponsor Enquiries</h2>
-                <p className="mt-0.5 text-xs text-slate-500">Incoming requests submitted through the Miles for Minds sponsor form.</p>
-              </div>
-              <span className="w-fit rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">{sponsorInquiries.length} total</span>
-            </div>
-
-            <div className="relative mt-5 w-full md:w-80">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search contact, organization, or message..."
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-4 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="mt-5 flex flex-col gap-3">
-              {isLoadingInquiries ? (
-                <div className="py-16 text-center text-slate-500">Loading sponsor enquiries…</div>
-              ) : inquiryLoadError ? (
-                <div role="alert" className="rounded-xl border border-red-100 bg-red-50 py-10 text-center text-red-700">
-                  <p>{inquiryLoadError}</p>
-                  <p className="mt-1 text-xs text-red-600">Check that this signed-in account has a staff or superadmin record.</p>
-                </div>
-              ) : filteredSponsorInquiries.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-16 text-center text-slate-400">
-                  {sponsorInquiries.length === 0 ? "No sponsor enquiries have been submitted yet." : "No enquiries match this search."}
-                </div>
-              ) : filteredSponsorInquiries.map((inquiry) => (
-                <article key={inquiry.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-blue-700">
-                        <Mail className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-slate-900">{inquiry.contactName || "Unnamed contact"}</h3>
-                        {inquiry.organization && <p className="mt-0.5 text-xs font-medium text-slate-600">{inquiry.organization}</p>}
-                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                          {inquiry.contactEmail && <a className="hover:text-blue-700 hover:underline" href={`mailto:${inquiry.contactEmail}`}>{inquiry.contactEmail}</a>}
-                          {inquiry.contactPhone && <a className="hover:text-blue-700 hover:underline" href={`tel:${inquiry.contactPhone}`}>{inquiry.contactPhone}</a>}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-800">{inquiry.status || "new"}</span>
-                      <time className="text-[11px] text-slate-400" dateTime={inquiry.submittedAt || undefined}>{inquiry.submittedAt ? new Date(inquiry.submittedAt).toLocaleString() : "Date unavailable"}</time>
-                    </div>
-                  </div>
-                  <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-sm leading-relaxed text-slate-700 whitespace-pre-wrap">{inquiry.supportMessage || "No message provided."}</div>
-                  <p className="mt-2 text-[10px] text-slate-400">Reference: {inquiry.id}</p>
-                </article>
-              ))}
             </div>
           </div>
         )}
-
         {sponsorEditorOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-            <form onSubmit={(event) => void saveSponsor(event)} className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100">
+          <div className="admin-modal-overlay">
+            <form onSubmit={(event) => void saveSponsor(event)} role="dialog" aria-modal="true" aria-labelledby="sponsor-dialog-title" className="admin-form admin-modal-surface max-w-xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#DDE3E8]">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">{editingSponsor ? "Edit sponsor" : "Add sponsor"}</h2>
-                  <p className="text-xs text-slate-500 mt-1">Changes are saved to the event sponsor list.</p>
+                  <h2 id="sponsor-dialog-title" className="text-base font-semibold text-[#1F3A52]">{editingSponsor ? "Edit sponsor" : "Add sponsor"}</h2>
+                  <p className="mt-1 text-xs text-[#5B6670]">Changes are saved to the event sponsor list.</p>
                 </div>
-                <button type="button" onClick={() => setSponsorEditorOpen(false)} className="p-2 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg" aria-label="Close sponsor editor">
+                <button type="button" onClick={() => setSponsorEditorOpen(false)} className="admin-icon-button" aria-label="Close sponsor editor">
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-5">
-                <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
+                <label className="text-xs font-semibold text-[#435361] sm:col-span-2">
                   Company or organization
-                  <input required maxLength={150} value={sponsorForm.companyName} onChange={(event) => setSponsorForm({...sponsorForm, companyName: event.target.value})} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:outline-none focus:border-emerald-600" />
+                  <input required maxLength={150} value={sponsorForm.companyName} onChange={(event) => setSponsorForm({...sponsorForm, companyName: event.target.value})} className="mt-1 w-full" />
                 </label>
-                <label className="text-xs font-semibold text-slate-700">
+                <label className="text-xs font-semibold text-[#435361]">
                   Contact person
-                  <input required maxLength={150} value={sponsorForm.contactPerson} onChange={(event) => setSponsorForm({...sponsorForm, contactPerson: event.target.value})} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:outline-none focus:border-emerald-600" />
+                  <input required maxLength={150} value={sponsorForm.contactPerson} onChange={(event) => setSponsorForm({...sponsorForm, contactPerson: event.target.value})} className="mt-1 w-full" />
                 </label>
-                <label className="text-xs font-semibold text-slate-700">
+                <label className="text-xs font-semibold text-[#435361]">
                   Contact email
-                  <input required type="email" maxLength={254} value={sponsorForm.email} onChange={(event) => setSponsorForm({...sponsorForm, email: event.target.value})} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:outline-none focus:border-emerald-600" />
+                  <input required type="email" maxLength={254} value={sponsorForm.email} onChange={(event) => setSponsorForm({...sponsorForm, email: event.target.value})} className="mt-1 w-full" />
                 </label>
-                <label className="text-xs font-semibold text-slate-700">
-                  Amount (KSh)
-                  <input required type="text" inputMode="numeric" placeholder="Enter any amount" value={sponsorForm.amount} onChange={(event) => setSponsorForm({...sponsorForm, amount: formatKshInput(event.target.value)})} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:outline-none focus:border-emerald-600" />
+                <label className="text-xs font-semibold text-[#435361]">
+                  Amount (KES)
+                  <input required type="text" inputMode="numeric" placeholder="Enter any amount" value={sponsorForm.amount} onChange={(event) => setSponsorForm({...sponsorForm, amount: formatKshInput(event.target.value)})} className="mt-1 w-full" />
                 </label>
-                <label className="text-xs font-semibold text-slate-700">
+                <label className="text-xs font-semibold text-[#435361]">
                   Status
-                  <select value={sponsorForm.status} onChange={(event) => setSponsorForm({...sponsorForm, status: event.target.value as Sponsor["status"]})} className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-900 focus:outline-none focus:border-emerald-600">
+                  <select value={sponsorForm.status} onChange={(event) => setSponsorForm({...sponsorForm, status: event.target.value as Sponsor["status"]})} className="mt-1 w-full">
                     <option value="Pledged">Pledged</option>
                     <option value="Confirmed">Confirmed</option>
                   </select>
                 </label>
-                <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium text-slate-700">
-                  <input type="checkbox" checked={sponsorForm.logoSubmitted} onChange={(event) => setSponsorForm({...sponsorForm, logoSubmitted: event.target.checked})} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600" />
-                  Sponsor logo received
+                <label className="text-xs font-semibold text-[#435361] sm:col-span-2">
+                  Other contribution (in kind)
+                  <textarea maxLength={300} rows={2} placeholder="e.g. 10 laptops, marquee tent for prize-giving" value={sponsorForm.inKindContribution} onChange={(event) => setSponsorForm({...sponsorForm, inKindContribution: event.target.value})} className="mt-1 w-full" />
+                  <span className="mt-1 block text-[11px] font-normal text-[#5B6670]">Optional. Items or services given instead of, or in addition to, money.</span>
                 </label>
               </div>
 
-              {sponsorSaveError && <p role="alert" className="mb-4 rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{sponsorSaveError}</p>}
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                <button type="button" onClick={() => setSponsorEditorOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
-                <button type="submit" disabled={isSavingSponsor} className="px-4 py-2 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{isSavingSponsor ? "Saving…" : editingSponsor ? "Save changes" : "Add sponsor"}</button>
+              {sponsorSaveError && <p role="alert" className="admin-state-message mb-4">{sponsorSaveError}</p>}
+              <div className="flex justify-end gap-3 pt-4 border-t border-[#DDE3E8]">
+                <button type="button" onClick={() => setSponsorEditorOpen(false)} className="admin-secondary-button">Cancel</button>
+                <button type="submit" disabled={isSavingSponsor} className="admin-primary-button disabled:opacity-50">{isSavingSponsor ? "Saving…" : editingSponsor ? "Save changes" : "Add sponsor"}</button>
               </div>
             </form>
           </div>
@@ -1340,69 +1125,92 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
         {/* Modal View */}
         {selectedParticipant && (
-          <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 relative text-slate-800 shadow-xl">
-              <button 
-                onClick={() => setSelectedParticipant(null)}
-                className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-800 rounded-lg hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
-              <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center font-bold">
-                  <Users className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">{selectedParticipant.fullName}</h3>
-                  <span className="text-xs text-slate-400">ID: {selectedParticipant.id}</span>
-                </div>
+          <div className="admin-modal-overlay">
+            <div role="dialog" aria-modal="true" aria-labelledby="participant-dialog-title" className="admin-modal-surface relative max-w-lg max-h-[90vh] overflow-y-auto">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-4 border-b border-[#DDE3E8]">
+                <h3 id="participant-dialog-title" className="text-base font-semibold text-[#1F3A52]">{selectedParticipant.fullName}</h3>
+                <span className="admin-status" data-status={selectedParticipant.paymentStatus}>{paymentStatusLabel(selectedParticipant.paymentStatus)}</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 my-6 text-xs">
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Category</span>
-                  <span className="text-slate-900 font-semibold">{selectedParticipant.category}</span>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-4 my-5 text-xs">
+                <div className="admin-detail-cell">
+                  <span className="text-[#5B6670] block mb-1">Category</span>
+                  <span className="text-[#1F3A52] font-semibold">{selectedParticipant.category}</span>
                 </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Registration package</span>
-                  <span className="text-slate-900 font-semibold">{selectedParticipant.registrationTier} · {selectedParticipant.feeKes === 0 ? "Free" : `KSh ${formatKsh(selectedParticipant.feeKes)}`}</span>
+                <div className="admin-detail-cell">
+                  <span className="text-[#5B6670] block mb-1">Registration package</span>
+                  <span className="text-[#1F3A52] font-semibold">{describePackage(selectedParticipant.registrationTier, selectedParticipant.feeKes)}</span>
                 </div>
-                {selectedParticipant.beneficiarySchoolName && <div className="bg-blue-50 p-3 rounded-xl border border-blue-100 col-span-2">
-                  <span className="text-slate-400 block mb-1">Beneficiary school</span>
-                  <span className="text-slate-900 font-semibold">{selectedParticipant.beneficiarySchoolName}</span>
-                  <span className="mt-1 block text-slate-600">Submitted by {selectedParticipant.schoolRepresentativeName} · {selectedParticipant.schoolRepresentativeEmail} · {selectedParticipant.schoolRepresentativePhone}</span>
+                {selectedParticipant.beneficiarySchoolName && <div className="admin-detail-cell col-span-2">
+                  <span className="text-[#5B6670] block mb-1">Beneficiary school</span>
+                  <span className="text-[#1F3A52] font-semibold">{selectedParticipant.beneficiarySchoolName}</span>
+                  <span className="mt-1 block text-[#5B6670]">Submitted by {selectedParticipant.schoolRepresentativeName} · {selectedParticipant.schoolRepresentativeEmail} · {selectedParticipant.schoolRepresentativePhone}</span>
                 </div>}
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Age</span>
-                  <span className="text-slate-900 font-semibold">{selectedParticipant.age} years</span>
+                <div className="admin-detail-cell">
+                  <span className="text-[#5B6670] block mb-1">Age</span>
+                  <span className="text-[#1F3A52] font-semibold">{selectedParticipant.age > 0 ? `${selectedParticipant.age} years` : "Not recorded"}</span>
                 </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Phone</span>
-                  <span className="text-slate-900 font-semibold">{selectedParticipant.phone}</span>
+                <div className="admin-detail-cell">
+                  <span className="text-[#5B6670] block mb-1">Phone</span>
+                  <span className="text-[#1F3A52] font-semibold">{selectedParticipant.phone}</span>
                 </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <span className="text-slate-400 block mb-1">Email</span>
-                  <span className="text-slate-900 font-semibold truncate block">{selectedParticipant.email}</span>
+                <div className="admin-detail-cell col-span-2">
+                  <span className="text-[#5B6670] block mb-1">Email</span>
+                  <span className="text-[#1F3A52] font-semibold break-all">{selectedParticipant.email}</span>
                 </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 col-span-2">
-                  <span className="text-slate-400 block mb-1">Payment receipt or reference</span>
-                  <span className="text-emerald-700 font-mono font-bold text-sm">{selectedParticipant.paymentReceipt || "Pending Payment"}</span>
+                <div className="admin-detail-cell col-span-2">
+                  <span className="text-[#5B6670] block mb-1">Payment receipt or reference</span>
+                  <span className="text-[#1F3A52] font-semibold">{selectedParticipant.paymentReceipt || (selectedParticipant.paymentStatus === "verified" ? "Receipt not recorded" : "Not yet paid")}</span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
-                <button
-                  onClick={() => setSelectedParticipant(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition"
-                >
-                  Close
-                </button>
+              {selectedParticipant.paymentStatus === "pending" && selectedParticipant.paymentMethod === "paypal" && (
+                <section aria-labelledby="payment-verification-heading" className="border-t border-[#DDE3E8] pt-4">
+                  <h4 id="payment-verification-heading" className="text-sm font-semibold text-[#1F3A52]">Payment verification</h4>
+                  <p className="mt-1 text-xs text-[#5B6670]">Check PayPal for this registration. Use the capture ID from the PayPal receipt if the automatic checks cannot find the payment.</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => selectedParticipant.paypalOrderId && void reconcilePayPalPayment(selectedParticipant.id, selectedParticipant.paypalOrderId)} disabled={Boolean(reconcilingPayment) || !selectedParticipant.paypalOrderId} className="admin-secondary-button">{reconcilingPayment === `registration:${selectedParticipant.id}` ? "Checking…" : "Verify PayPal"}</button>
+                    <button type="button" onClick={() => void reconcileByCaptureId(selectedParticipant.id, true)} disabled={Boolean(reconcilingPayment)} className="admin-secondary-button">Auto verify</button>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold text-[#435361]">PayPal capture ID
+                      <input value={paypalCaptureIds[`registration:${selectedParticipant.id}`] ?? ""} onChange={(event) => setPaypalCaptureIds((current) => ({...current, [`registration:${selectedParticipant.id}`]: event.target.value.toUpperCase()}))} placeholder="Capture ID" className="w-full" />
+                    </label>
+                    <button type="button" onClick={() => void reconcileByCaptureId(selectedParticipant.id)} disabled={Boolean(reconcilingPayment)} className="admin-secondary-button self-end">Verify capture</button>
+                  </div>
+                </section>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#DDE3E8]">
+                <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[#5B6670]">
+                  <span>Reference</span>
+                  <code className="break-all text-[#1F3A52]">{selectedParticipant.id}</code>
+                  <button type="button" onClick={() => void navigator.clipboard?.writeText(selectedParticipant.id)} className="admin-quiet-button">Copy</button>
+                </span>
+                <div className="flex items-center gap-2">
+                  {selectedParticipant.paymentStatus === "pending" && selectedParticipant.paymentMethod !== "paypal" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (await confirmRegistration(selectedParticipant)) setSelectedParticipant(null);
+                      }}
+                      disabled={Boolean(reconcilingPayment)}
+                      className="admin-primary-button"
+                    >
+                      {reconcilingPayment === `admin:${selectedParticipant.id}` ? "Verifying…" : "Verify payment"}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setSelectedParticipant(null)} className="admin-secondary-button">
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
 
+          </main>
+        </div>
       </div>
     </div>
   );

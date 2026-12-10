@@ -1,4 +1,5 @@
 import { getApps, initializeApp } from "firebase/app";
+import { connectAuthEmulator, getAuth } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
 import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 
@@ -23,19 +24,23 @@ export const firebaseApp = isConfigured
 export const firestore = firebaseApp ? getFirestore(firebaseApp) : null;
 export const functions = firebaseApp ? getFunctions(firebaseApp, "africa-south1") : null;
 
-const useFunctionsEmulator = import.meta.env.DEV &&
-  import.meta.env.VITE_USE_FUNCTIONS_EMULATOR === "true";
-const useFirestoreEmulator = import.meta.env.DEV &&
-  import.meta.env.VITE_USE_FIRESTORE_EMULATOR === "true";
+// Vite replaces DEV with a compile-time false in production builds. Even if a
+// production build receives VITE_USE_EMULATORS=true, emulator wiring is absent.
+const useEmulators = import.meta.env.DEV &&
+  import.meta.env.VITE_USE_EMULATORS === "true";
 
-if (useFirestoreEmulator && firestore) {
+export const auth = firebaseApp ? getAuth(firebaseApp) : null;
+
+if (useEmulators && auth) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+}
+
+if (useEmulators && firestore) {
   connectFirestoreEmulator(firestore, "127.0.0.1", 8080);
   console.info("Firebase client connected to the local Firestore emulator.");
 }
 
-if (useFunctionsEmulator && functions) {
+if (useEmulators && functions) {
   connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   console.info("Firebase client connected to the local Functions emulator.");
-} else if (import.meta.env.DEV && functions) {
-  console.info("Firebase client using deployed Cloud Functions in africa-south1.");
 }

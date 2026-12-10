@@ -2,6 +2,12 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Admins may read their own role document so the existing client-side
+    // admin gate works. No client writes are allowed.
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
     // Public clients never access registration records. Cloud Functions use the Admin SDK.
     match /{document=**} {
       allow read, write: if false;
