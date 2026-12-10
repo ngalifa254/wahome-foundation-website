@@ -23,6 +23,10 @@
 .run-payment-instructions ol { display:grid; gap:7px; margin:0; padding-left:20px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
 .run-payment-instructions li strong { color:var(--ink); }
 .run-payment-pending { margin:14px 0 0; color:#526778; font-size:var(--type-caption); line-height:1.6; }
+.run-payment-choice { margin:0 0 4px; color:var(--quiet); font-size:var(--type-small); }
+.run-payment-option { margin:16px 0 0; padding-top:16px; border-top:1px solid #d8e5eb; }
+.run-payment-option h4 { margin:0 0 10px; color:var(--ink); font-size:15px; font-weight:700; }
+.run-payment-confirmed { margin:6px 0 0; color:#1e5f32; font-size:var(--type-small); }
 .run-student-confirmation { margin:20px 0 0 38px; }
 .run-confirmation-dismiss { min-height:40px; margin:18px 0 0 38px; border:1px solid #aac4d2; border-radius:7px; background:#fff; padding:9px 20px; color:#1e5274; font:700 var(--type-caption) 'Montserrat',Arial,sans-serif; cursor:pointer; }
 .run-confirmation-dismiss:hover { background:#edf4f8; }
