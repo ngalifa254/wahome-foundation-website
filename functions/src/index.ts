@@ -11,7 +11,7 @@ import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminTeamRow} from "./adminTeam.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
-import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
@@ -1029,59 +1029,26 @@ export const paypalWebhook = onRequest({
   }
 });
 
-export const startRacePayPalOrder = onCall({
-  secrets: [paypalClientId, paypalClientSecret],
-  timeoutSeconds: 30,
-}, async (request) => {
-  const data = request.data as Record<string, unknown> | null;
-  const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
-  if (!registrationId) throw new HttpsError("invalid-argument", "The registration reference is invalid.");
-  const registrationRef = db.collection("eventRegistrations").doc(registrationId);
-  const snapshot = await registrationRef.get();
-  const registration = snapshot.data();
-  if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
-  if (registration.paymentStatus === "verified") throw new HttpsError("failed-precondition", "This registration has already been paid.");
-  const pricing = getRaceTierPricing(registration.registrationTier);
-  if (!pricing) {
-    await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
-    throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
-  }
-  if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string" && registration.paypalOrderId) {
-    if (registration.paypalOrderAmountUsd === pricing.usd) {
-      return {orderId: registration.paypalOrderId, amountUsd: pricing.usd, paymentStatus: "pending" as const};
-    }
-    throw new HttpsError("failed-precondition", "This saved PayPal order has no matching package price. Ask the Foundation to verify it before starting checkout again.");
-  }
-  let created;
-  try {
-    created = await createRaceOrderForRegistration(registration, registrationId, (input) => createPayPalOrder({
-      ...input,
-      clientId: paypalClientId.value(),
-      clientSecret: paypalClientSecret.value(),
-      requestId: `race-${registrationId}-${pricing.usd}`,
-    }, paypalMode.value()));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "PayPal checkout could not be created.";
-    if (!getRaceTierPricing(registration.registrationTier)) {
-      await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
-      throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
-    }
-    console.error("PayPal race order creation failed", message);
-    throw new HttpsError("unavailable", "PayPal checkout could not start right now. Please try again.");
-  }
-  await registrationRef.update({
-    paymentProvider: "paypal",
-    paypalOrderId: created.order.id,
-    paypalOrderAmountUsd: created.amountUsd,
-    paymentError: FieldValue.delete(),
-  });
-  return {orderId: created.order.id, amountUsd: created.amountUsd, paymentStatus: "pending" as const};
+// Race entry fees are paid by M-Pesa Paybill and confirmed by staff, so no
+// new PayPal order is ever created for a race registration. The endpoint is
+// kept so callers get this explanation instead of a missing-function error.
+// Orders taken before PayPal was withdrawn are still finished through
+// captureRacePayPalOrder, reconcileRacePayPalCapture and the webhook.
+export const RACE_PAYPAL_CLOSED_MESSAGE =
+  "Race registration fees are paid by M-Pesa Paybill. " +
+  "PayPal checkout is not available for race registrations.";
+
+export const startRacePayPalOrder = onCall(async () => {
+  throw new HttpsError("failed-precondition", RACE_PAYPAL_CLOSED_MESSAGE);
 });
 
 export const captureRacePayPalOrder = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
+  // Staff-only recovery tool for PayPal orders taken before the race moved to
+  // M-Pesa. The public site never calls this.
+  await requirePaymentAdmin(request.auth?.uid);
   const data = request.data as Record<string, unknown> | null;
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   const orderId = typeof data?.orderId === "string" ? data.orderId.trim() : "";
@@ -1140,6 +1107,9 @@ export const captureRacePayPalOrder = onCall({
 });
 
 export const getRacePaymentStatus = onCall(async (request) => {
+  // Reads a registration's payment state, so it is staff-only like the rest
+  // of the race payment tools.
+  await requirePaymentAdmin(request.auth?.uid);
   const data = request.data as Record<string, unknown> | null;
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The registration reference is invalid.");
