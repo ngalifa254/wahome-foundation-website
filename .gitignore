@@ -7,3 +7,6 @@ firebase-debug.log
 firestore-debug.log
 .secret.local
 dist/
+
+# Local Claude Code permissions (not project config)
+.claude/settings.json
