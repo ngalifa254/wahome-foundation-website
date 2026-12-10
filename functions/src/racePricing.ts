@@ -22,23 +22,45 @@ export interface RacePayPalOrderInput {
   description: string;
 }
 
+const NOT_ELIGIBLE_MESSAGE =
+  "This registration package is not eligible for PayPal checkout.";
+
+/**
+ * Looks up the paid price for a registration tier.
+ * @param {unknown} tier The registration tier stored on the record.
+ * @return {object|null} The price with kes and usd, or null when the tier
+ *   is not a paid package.
+ */
 export function getRaceTierPricing(tier: unknown) {
-  if (typeof tier !== "string" || !Object.prototype.hasOwnProperty.call(RACE_REGISTRATION_PRICING, tier)) return null;
+  const hasPrice = typeof tier === "string" &&
+    Object.prototype.hasOwnProperty.call(RACE_REGISTRATION_PRICING, tier);
+  if (!hasPrice) return null;
   return RACE_REGISTRATION_PRICING[tier as PaidRaceTier];
 }
 
+/**
+ * Formats a USD amount with two decimal places, as PayPal expects.
+ * @param {number} amount The amount in US dollars.
+ * @return {string} The formatted amount.
+ */
 export function formatRaceUsdPrice(amount: number): string {
   return amount.toFixed(2);
 }
 
-/** Build the PayPal request exclusively from the stored registration tier. */
+/**
+ * Builds the PayPal request exclusively from the stored registration tier.
+ * @param {object} registration The stored registration; reads registrationTier.
+ * @param {string} registrationId The registration document id.
+ * @param {Function} createOrder Creates the PayPal order.
+ * @return {Promise<{order: T, amountUsd: number}>} The order and its amount.
+ */
 export async function createRaceOrderForRegistration<T>(
   registration: {registrationTier?: unknown},
   registrationId: string,
   createOrder: (input: RacePayPalOrderInput) => Promise<T>,
 ): Promise<{order: T; amountUsd: number}> {
   const pricing = getRaceTierPricing(registration.registrationTier);
-  if (!pricing) throw new Error("This registration package is not eligible for PayPal checkout.");
+  if (!pricing) throw new Error(NOT_ELIGIBLE_MESSAGE);
   const order = await createOrder({
     amount: formatRaceUsdPrice(pricing.usd),
     currency: "USD",
@@ -48,6 +70,15 @@ export async function createRaceOrderForRegistration<T>(
   return {order, amountUsd: pricing.usd};
 }
 
+/**
+ * Checks that a PayPal capture matches the registration's tier and identity.
+ * @param {unknown} tier The registration tier stored on the record.
+ * @param {RacePayPalCapture} capture The capture returned by PayPal.
+ * @param {string} registrationId The registration document id.
+ * @param {string} [orderId] The PayPal order id, if known.
+ * @return {boolean} True when the capture is completed, in USD, for the
+ *   right amount and refers to this registration.
+ */
 export function isMatchingRaceCapture(
   tier: unknown,
   capture: RacePayPalCapture,
@@ -55,39 +86,71 @@ export function isMatchingRaceCapture(
   orderId?: string,
 ): boolean {
   const pricing = getRaceTierPricing(tier);
-  const referenceMatches = capture.reference_id === registrationId || capture.custom_id === registrationId || Boolean(
-    orderId && capture.supplementary_data?.related_ids?.order_id === orderId,
-  );
+  const relatedOrderId = capture.supplementary_data?.related_ids?.order_id;
+  const referenceMatches = capture.reference_id === registrationId ||
+    capture.custom_id === registrationId ||
+    Boolean(orderId && relatedOrderId === orderId);
+  const amountMatches = Number(capture.amount?.value).toFixed(2) ===
+    formatRaceUsdPrice(pricing ? pricing.usd : 0);
   return Boolean(pricing && capture.status === "COMPLETED" &&
     capture.amount?.currency_code === "USD" &&
-    Number(capture.amount?.value).toFixed(2) === formatRaceUsdPrice(pricing.usd) &&
+    amountMatches &&
     referenceMatches);
 }
 
-/** Capture through an injectable PayPal client and return fields only on a match. */
+/**
+ * Captures a payment through an injectable PayPal client and returns the
+ * payment fields only when the capture matches.
+ * @param {unknown} tier The registration tier stored on the record.
+ * @param {string} registrationId The registration document id.
+ * @param {string} orderId The PayPal order id.
+ * @param {Function} captureWithPayPal Captures the order with PayPal.
+ * @return {Promise<object>} The capture and the verified payment fields.
+ */
 export async function verifyRacePayment(
   tier: unknown,
   registrationId: string,
   orderId: string,
-  captureWithPayPal: (input: RacePayPalOrderInput) => Promise<RacePayPalCapture | null>,
-): Promise<{capture: RacePayPalCapture; paymentFields: {feeKes: number; feeUsd: number}}> {
+  captureWithPayPal: (
+    input: RacePayPalOrderInput,
+  ) => Promise<RacePayPalCapture | null>,
+): Promise<{
+  capture: RacePayPalCapture;
+  paymentFields: {feeKes: number; feeUsd: number};
+}> {
   const pricing = getRaceTierPricing(tier);
-  if (!pricing) throw new Error("This registration package is not eligible for PayPal checkout.");
+  if (!pricing) throw new Error(NOT_ELIGIBLE_MESSAGE);
   const capture = await captureWithPayPal({
     amount: formatRaceUsdPrice(pricing.usd),
     currency: "USD",
     reference: registrationId,
     description: "Miles for Minds Run 2027 registration",
   });
-  if (!capture || !isMatchingRaceCapture(tier, capture, registrationId, orderId)) {
-    throw new Error("PayPal payment amount or currency did not match this registration package.");
+  if (!capture ||
+    !isMatchingRaceCapture(tier, capture, registrationId, orderId)) {
+    throw new Error(
+      "PayPal payment amount or currency did not match " +
+      "this registration package.",
+    );
   }
-  return {capture, paymentFields: verifiedRacePaymentFields(tier, capture.amount!.value!)};
+  return {
+    capture,
+    paymentFields: verifiedRacePaymentFields(tier, capture.amount!.value!),
+  };
 }
 
-export function verifiedRacePaymentFields(tier: unknown, capturedAmount: string) {
+/**
+ * Builds the fee fields stored on a verified paid registration.
+ * @param {unknown} tier The registration tier stored on the record.
+ * @param {string} capturedAmount The USD amount PayPal captured.
+ * @return {{feeKes: number, feeUsd: number}} The stored fee fields.
+ */
+export function verifiedRacePaymentFields(
+  tier: unknown,
+  capturedAmount: string,
+) {
   const pricing = getRaceTierPricing(tier);
-  if (!pricing) throw new Error("This registration package is not eligible for PayPal checkout.");
+  if (!pricing) throw new Error(NOT_ELIGIBLE_MESSAGE);
   return {
     feeKes: pricing.kes,
     feeUsd: Number(capturedAmount),

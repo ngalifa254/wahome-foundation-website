@@ -1178,6 +1178,12 @@ export const confirmRaceRegistration = onCall(async (request) => {
   return {paymentStatus: "verified" as const};
 });
 
+/**
+ * Confirms the caller is event staff for a race registration change.
+ * @param {object} request The callable request.
+ * @param {string} message The message for unauthenticated callers.
+ * @return {Promise<string>} The caller uid.
+ */
 async function requireRegistrationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
   if (!request.auth) throw new HttpsError("unauthenticated", message);
   const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
@@ -1188,6 +1194,11 @@ async function requireRegistrationStaff(request: {auth?: {uid: string}}, message
   return request.auth.uid;
 }
 
+/**
+ * Loads the race registration named in a callable request.
+ * @param {object} request The callable request with registrationId.
+ * @return {Promise<object>} The registration reference and data.
+ */
 async function loadRaceRegistration(request: {data: unknown}) {
   const data = request.data as Record<string, unknown> | null;
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
@@ -1235,6 +1246,12 @@ export const cancelRaceRegistration = onCall(async (request) => {
   return {registrationStatus: "cancelled" as const};
 });
 
+/**
+ * Confirms the caller is event staff for a donation change.
+ * @param {object} request The callable request.
+ * @param {string} message The message for unauthenticated callers.
+ * @return {Promise<string>} The caller uid.
+ */
 async function requireDonationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
   if (!request.auth) throw new HttpsError("unauthenticated", message);
   const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
@@ -1247,6 +1264,11 @@ async function requireDonationStaff(request: {auth?: {uid: string}}, message: st
 
 // Only donations that were not taken through PayPal (for example M-Pesa) can be confirmed or unmarked here.
 // PayPal donations keep their capture record and must be handled with the PayPal reconciliation tools.
+/**
+ * Loads the donation named in a callable request.
+ * @param {object} request The callable request with donationId.
+ * @return {Promise<object>} The donation reference and data.
+ */
 async function loadManualDonation(request: {data: unknown}) {
   const data = request.data as Record<string, unknown> | null;
   const donationId = typeof data?.donationId === "string" ? data.donationId.trim() : "";
