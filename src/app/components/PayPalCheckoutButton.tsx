@@ -50,11 +50,13 @@ export default function PayPalCheckoutButton({
   onApprove,
   onError,
   scrollContainerRef,
+  processingLabel = "Processing your donation securely…",
 }: {
   createOrder: () => Promise<string>;
   onApprove: (data: PayPalButtonData) => Promise<void>;
   onError: (error: unknown) => void;
   scrollContainerRef?: RefObject<HTMLFormElement | null>;
+  processingLabel?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({createOrder, onApprove, onError});
@@ -158,7 +160,7 @@ export default function PayPalCheckoutButton({
   if (!clientId) return <p className="text-sm text-red-700">PayPal checkout is not configured yet.</p>;
   return <div aria-busy={processing}>
     {loading && <p className="mb-2 text-center text-xs text-slate-500">Loading secure PayPal checkout…</p>}
-    {processing && <p className="mb-2 text-center text-xs text-slate-500" role="status">Processing your donation securely…</p>}
+    {processing && <p className="mb-2 text-center text-xs text-slate-500" role="status">{processingLabel}</p>}
     <div ref={containerRef} className={processing ? "pointer-events-none opacity-60" : ""} />
   </div>;
 }

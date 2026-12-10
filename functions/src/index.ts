@@ -1,13 +1,18 @@
 /* eslint-disable max-len */
 import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
-import {FieldValue, getFirestore, type DocumentReference} from "firebase-admin/firestore";
+import {FieldValue, Timestamp, getFirestore, type DocumentReference} from "firebase-admin/firestore";
 import {randomBytes, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
+import {filterAdminDonationRows} from "./generalDonations.js";
+import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
+import {sortAdminTeam, toAdminTeamRow, type AdminTeamRow} from "./adminTeam.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
+import {createRaceOrderForRegistration, formatRaceUsdPrice, getRaceTierPricing, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
 const turnstileSecret = defineSecret("TURNSTILE_SECRET_KEY");
 const paypalClientId = defineSecret("PAYPAL_CLIENT_ID");
@@ -22,8 +27,6 @@ setGlobalOptions({maxInstances: 10, region: "africa-south1"});
 
 const app = getApps()[0] ?? initializeApp();
 const db = getFirestore(app);
-const registrationFeeKes = 1000;
-const registrationFeeUsd = "8.00";
 const donationCurrency = "USD";
 
 /**
@@ -259,16 +262,12 @@ export const registerEvent = onCall({
   }
 
   const registrationTier = data.registrationTier;
-  const tierFees: Record<string, number> = {
-    "Regular": 500,
-    "VIP": 1000,
-    "VVIP": 1500,
-    "Beneficiary school student": 0,
-  };
-  if (typeof registrationTier !== "string" || !Object.prototype.hasOwnProperty.call(tierFees, registrationTier)) {
+  const tierPricing = getRaceTierPricing(registrationTier);
+  const isBeneficiaryStudent = registrationTier === "Beneficiary school student";
+  if (typeof registrationTier !== "string" || (!tierPricing && !isBeneficiaryStudent)) {
     throw new HttpsError("invalid-argument", "Please choose a valid registration package.");
   }
-  const isBeneficiaryStudent = registrationTier === "Beneficiary school student";
+  const tierFeeKes = tierPricing?.kes ?? 0;
   const beneficiarySchoolName = isBeneficiaryStudent ? requiredText(data, "beneficiarySchoolName", 150) : null;
   const schoolRepresentativeName = isBeneficiaryStudent ? requiredText(data, "schoolRepresentativeName", 150) : null;
   const schoolRepresentativeEmail = isBeneficiaryStudent ? validateEmail(data.schoolRepresentativeEmail) : null;
@@ -340,7 +339,7 @@ export const registerEvent = onCall({
     privacyNoticeAcceptedAt: FieldValue.serverTimestamp(),
     privacyNoticeVersion,
     futureEventUpdates: data.futureEventUpdates,
-    feeKes: tierFees[registrationTier],
+    feeKes: tierFeeKes,
     paymentStatus: "pending",
     paymentReference: `WF${randomBytes(5).toString("hex").toUpperCase()}`,
     paymentMethod: null,
@@ -348,7 +347,60 @@ export const registerEvent = onCall({
     paidAt: null,
   });
 
-  return {registrationId: registration.id, paymentStatus: "pending" as const, feeKes: tierFees[registrationTier]};
+  return {registrationId: registration.id, paymentStatus: "pending" as const, feeKes: tierFeeKes};
+});
+
+// A donor reports an M-Pesa Paybill payment. It is stored as pending and only counts as received once staff verify it.
+export const recordMpesaDonation = onCall({
+  secrets: [turnstileSecret],
+  timeoutSeconds: 20,
+}, async (request) => {
+  if (typeof request.data !== "object" || request.data === null || Array.isArray(request.data)) {
+    throw new HttpsError("invalid-argument", "The donation details are invalid.");
+  }
+  let input: ReturnType<typeof normalizeMpesaDonation>;
+  try {
+    input = normalizeMpesaDonation(request.data as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof MpesaDonationError) throw new HttpsError("invalid-argument", error.message);
+    throw error;
+  }
+
+  const isDevMode = process.env.FUNCTIONS_EMULATOR === "true" || process.env.NODE_ENV === "development";
+  if (!isDevMode) {
+    const token = (request.data as Record<string, unknown>).turnstileToken;
+    if (typeof token !== "string" || token.length === 0 || token.length > 2048) {
+      throw new HttpsError("failed-precondition", "Complete the spam protection check before submitting.");
+    }
+    const secret = turnstileSecret.value() || "";
+    if (!secret) {
+      throw new HttpsError("unavailable", "Spam protection is not configured. Please try again later.");
+    }
+    const originHeader = request.rawRequest.headers.origin;
+    await verifyTurnstile(token, secret, "donation_mpesa", typeof originHeader === "string" ? originHeader : undefined);
+  }
+
+  // The M-Pesa code is the document id, so the same confirmation cannot be recorded twice.
+  const donationId = `mpesa-${input.code}`;
+  try {
+    await db.collection("donations").doc(donationId).create({
+      donorName: [input.firstName, input.lastName].filter(Boolean).join(" "),
+      donorEmail: input.email,
+      amount: input.amountKes,
+      currency: "KES",
+      provider: "mpesa",
+      paymentStatus: "pending",
+      paymentReceipt: input.code,
+      paymentReference: input.code,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    if ((error as {code?: number}).code === 6) {
+      throw new HttpsError("already-exists", "This M-Pesa code has already been submitted.");
+    }
+    throw error;
+  }
+  return {donationId, paymentStatus: "pending" as const};
 });
 
 export const startDonationPayPalOrder = onCall({
@@ -613,10 +665,10 @@ export const reconcileRacePayPalCapture = onCall({
   if (registration.paymentStatus === "verified") {
     return {paymentStatus: "verified" as const, paymentReceipt: registration.paymentReceipt || captureId};
   }
-  const expectedRegistrationFee = registration.feeUsd === Number(registrationFeeUsd) ||
-    registration.feeKes === registrationFeeKes;
-  if (!expectedRegistrationFee) {
-    throw new HttpsError("failed-precondition", "The PayPal capture amount does not match this registration.");
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  if (!pricing) {
+    await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
+    throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
   }
   let resolvedCaptureId = captureId;
   if (!resolvedCaptureId) {
@@ -627,7 +679,7 @@ export const reconcileRacePayPalCapture = onCall({
       resolvedCaptureId = await findPayPalCaptureIdByOrderId({
         clientId: paypalClientId.value(),
         clientSecret: paypalClientSecret.value(),
-        amount: registrationFeeUsd,
+        amount: formatRaceUsdPrice(pricing.usd),
         currency: donationCurrency,
         reference: registrationId,
         description: "Miles for Minds Run 2027 registration",
@@ -642,7 +694,7 @@ export const reconcileRacePayPalCapture = onCall({
     capture = await getPayPalCapture({
       clientId: paypalClientId.value(),
       clientSecret: paypalClientSecret.value(),
-      amount: registrationFeeUsd,
+      amount: formatRaceUsdPrice(pricing.usd),
       currency: donationCurrency,
       reference: registrationId,
       description: "Miles for Minds Run 2027 registration",
@@ -660,15 +712,15 @@ export const reconcileRacePayPalCapture = onCall({
   const matchesRegistration = capture.custom_id === registrationId ||
     (typeof registration.paypalOrderId === "string" &&
       capture.supplementary_data?.related_ids?.order_id === registration.paypalOrderId);
-  if (capture.status !== "COMPLETED" || capture.amount?.value !== registrationFeeUsd ||
-    capture.amount?.currency_code !== donationCurrency || !matchesRegistration) {
+  if (!isMatchingRaceCapture(registration.registrationTier, capture, registrationId, registration.paypalOrderId) || !matchesRegistration) {
+    await registrationRef.update({paymentError: "PayPal payment amount or currency did not match this registration package."});
     throw new HttpsError("failed-precondition", "This completed capture does not match the selected race registration.");
   }
   await registrationRef.update({
     paymentMethod: "paypal",
     paymentProvider: "paypal",
-    feeKes: registrationFeeKes,
-    feeUsd: Number(registrationFeeUsd),
+    ...verifiedRacePaymentFields(registration.registrationTier, capture.amount!.value!),
+    paymentError: FieldValue.delete(),
     paymentStatus: "verified",
     paymentReceipt: capture.id,
     paidAt: FieldValue.serverTimestamp(),
@@ -728,7 +780,21 @@ export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async 
   return {
     canManageUsers: context.canManageUsers,
     canCreateSuperadmin: context.role === "superadmin",
+    role: context.role,
   };
+});
+
+/** Lists administrator accounts for users who can manage the team. */
+export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
+  const context = await getAdminManagementContext(request.auth?.uid);
+  if (!context.canManageUsers) {
+    throw new HttpsError("permission-denied", "You do not have permission to view the team.");
+  }
+  const snapshot = await db.collection("admins").limit(200).get();
+  const users = snapshot.docs
+    .map((document) => toAdminTeamRow(document.id, document.data()))
+    .filter((row): row is AdminTeamRow => row !== null);
+  return {users: sortAdminTeam(users)};
 });
 
 /** Creates an admin account and its corresponding Firestore role record. */
@@ -875,7 +941,7 @@ export const paypalWebhook = onRequest({
     const currency = capture?.amount?.currency_code;
     const orderId = capture?.supplementary_data?.related_ids?.order_id;
     const referenceId = capture?.custom_id;
-    if (!captureId || capture?.status !== "COMPLETED" || !amount || currency !== donationCurrency) {
+    if (!captureId || capture?.status !== "COMPLETED") {
       response.status(200).send("Capture does not match a supported payment");
       return;
     }
@@ -907,7 +973,7 @@ export const paypalWebhook = onRequest({
         isDonation = docData.provider === "paypal";
       }
     }
-    if (docRef && isDonation && typeof docData?.amount === "number" && docData.amount.toFixed(2) === amount) {
+    if (docRef && isDonation && currency === donationCurrency && typeof docData?.amount === "number" && docData.amount.toFixed(2) === amount) {
       await finalizeDonationAttempt(docRef, captureId, orderId || docRef.id, true);
       response.status(200).send("Donation updated");
       return;
@@ -922,20 +988,32 @@ export const paypalWebhook = onRequest({
         docData = registrationMatches.docs[0].data();
       }
     }
-    const registrationHasExpectedFee = docData?.feeUsd === Number(registrationFeeUsd) ||
-      docData?.feeKes === registrationFeeKes;
-    if (docRef && docData?.eventSlug === eventSlug && registrationHasExpectedFee &&
-      amount === registrationFeeUsd) {
+    const registrationReferenceMatches = Boolean(docRef && (
+      referenceId === docRef.id || (orderId && docData?.paypalOrderId === orderId)
+    ));
+    if (docRef && docData?.eventSlug === eventSlug && registrationReferenceMatches) {
+      const pricing = getRaceTierPricing(docData.registrationTier);
+      const matchingCapture = isMatchingRaceCapture(docData.registrationTier, capture, docRef.id, docData.paypalOrderId);
+      if (!pricing || !matchingCapture) {
+        if (docData.paymentStatus !== "verified") {
+          await docRef.update({paymentError: !pricing ?
+            "This registration package is not eligible for PayPal checkout." :
+            "PayPal payment amount or currency did not match this registration package."});
+        }
+        response.status(200).send("Registration payment did not match the expected package");
+        return;
+      }
       await db.runTransaction(async (transaction) => {
         const current = await transaction.get(docRef!);
         if (current.exists && current.data()?.paymentStatus !== "verified") {
           transaction.update(docRef!, {
             paymentMethod: "paypal",
             paymentProvider: "paypal",
-            feeUsd: Number(registrationFeeUsd),
+            ...verifiedRacePaymentFields(docData.registrationTier, amount!),
             paymentStatus: "verified",
             paymentReceipt: captureId,
             paidAt: FieldValue.serverTimestamp(),
+            paymentError: FieldValue.delete(),
           });
         }
       });
@@ -961,10 +1039,41 @@ export const startRacePayPalOrder = onCall({
   const registration = snapshot.data();
   if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
   if (registration.paymentStatus === "verified") throw new HttpsError("failed-precondition", "This registration has already been paid.");
-  if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string" && registration.feeUsd === Number(registrationFeeUsd)) {
-    return {orderId: registration.paypalOrderId, amountUsd: Number(registrationFeeUsd), paymentStatus: "pending" as const};
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  if (!pricing) {
+    await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
+    throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
   }
-  throw new HttpsError("failed-precondition", "Online checkout is no longer available for race registrations. An administrator will confirm your payment.");
+  if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string" && registration.paypalOrderId) {
+    if (registration.paypalOrderAmountUsd === pricing.usd) {
+      return {orderId: registration.paypalOrderId, amountUsd: pricing.usd, paymentStatus: "pending" as const};
+    }
+    throw new HttpsError("failed-precondition", "This saved PayPal order has no matching package price. Ask the Foundation to verify it before starting checkout again.");
+  }
+  let created;
+  try {
+    created = await createRaceOrderForRegistration(registration, registrationId, (input) => createPayPalOrder({
+      ...input,
+      clientId: paypalClientId.value(),
+      clientSecret: paypalClientSecret.value(),
+      requestId: `race-${registrationId}-${pricing.usd}`,
+    }, paypalMode.value()));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "PayPal checkout could not be created.";
+    if (!getRaceTierPricing(registration.registrationTier)) {
+      await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
+      throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
+    }
+    console.error("PayPal race order creation failed", message);
+    throw new HttpsError("unavailable", "PayPal checkout could not start right now. Please try again.");
+  }
+  await registrationRef.update({
+    paymentProvider: "paypal",
+    paypalOrderId: created.order.id,
+    paypalOrderAmountUsd: created.amountUsd,
+    paymentError: FieldValue.delete(),
+  });
+  return {orderId: created.order.id, amountUsd: created.amountUsd, paymentStatus: "pending" as const};
 });
 
 export const captureRacePayPalOrder = onCall({
@@ -980,35 +1089,48 @@ export const captureRacePayPalOrder = onCall({
   const registration = snapshot.data();
   if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
   if (registration.paymentStatus === "verified") return {paymentStatus: "verified" as const, paymentReceipt: registration.paymentReceipt || orderId};
-  if (registration.paymentProvider !== "paypal" || registration.paypalOrderId !== orderId || registration.feeUsd !== Number(registrationFeeUsd)) {
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  if (!pricing) {
+    await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
+    throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
+  }
+  if (registration.paymentProvider !== "paypal" || registration.paypalOrderId !== orderId || registration.paypalOrderAmountUsd !== pricing.usd) {
     throw new HttpsError("failed-precondition", "The PayPal order does not match this race registration.");
   }
 
-  let capturedOrder: PayPalOrderResult | null = null;
+  let verifiedCapture;
   try {
-    capturedOrder = await capturePayPalOrder({
-      clientId: paypalClientId.value(),
-      clientSecret: paypalClientSecret.value(),
-      amount: registrationFeeUsd,
-      currency: "USD",
-      reference: registrationId,
-      description: "Miles for Minds Run 2027 registration",
-    }, orderId, paypalMode.value(), (diagnostics) => {
-      console.error("PayPal race capture verification mismatch", {
-        environment: paypalMode.value() === "live" ? "live" : "sandbox",
-        ...diagnostics,
+    verifiedCapture = await verifyRacePayment(registration.registrationTier, registrationId, orderId, async (input) => {
+      const capturedOrder = await capturePayPalOrder({
+        ...input,
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+      }, orderId, paypalMode.value(), (diagnostics) => {
+        console.error("PayPal race capture verification mismatch", {
+          environment: paypalMode.value() === "live" ? "live" : "sandbox",
+          ...diagnostics,
+        });
       });
+      const capture = capturedOrder?.purchase_units?.[0]?.payments?.captures?.[0];
+      const reference = capturedOrder?.purchase_units?.[0]?.reference_id;
+      return capture ? {...capture, reference_id: reference} : null;
     });
   } catch (error) {
-    console.error("PayPal race capture failed", error instanceof Error ? error.message : "unknown error");
+    const message = error instanceof Error ? error.message : "unknown error";
+    if (message.includes("did not match this registration package")) {
+      await registrationRef.update({paymentError: "PayPal payment amount or currency did not match this registration package."});
+      throw new HttpsError("failed-precondition", "PayPal could not verify the completed registration amount.");
+    }
+    console.error("PayPal race capture failed", message);
     throw new HttpsError("unavailable", "PayPal could not confirm this registration payment right now. Please try again.");
   }
-  if (!capturedOrder) throw new HttpsError("failed-precondition", "PayPal could not verify the completed registration amount.");
-  const capture = capturedOrder.purchase_units?.[0]?.payments?.captures?.[0];
+  const capture = verifiedCapture.capture;
   await registrationRef.update({
+    ...verifiedCapture.paymentFields,
     paymentStatus: "verified",
     paymentReceipt: capture?.id || orderId,
     paidAt: FieldValue.serverTimestamp(),
+    paymentError: FieldValue.delete(),
   });
   return {paymentStatus: "verified" as const, paymentReceipt: capture?.id || orderId};
 });
@@ -1056,6 +1178,124 @@ export const confirmRaceRegistration = onCall(async (request) => {
   return {paymentStatus: "verified" as const};
 });
 
+async function requireRegistrationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
+  if (!request.auth) throw new HttpsError("unauthenticated", message);
+  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
+  const role = adminDoc.data()?.role;
+  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
+    throw new HttpsError("permission-denied", "Only event staff can change race registrations.");
+  }
+  return request.auth.uid;
+}
+
+async function loadRaceRegistration(request: {data: unknown}) {
+  const data = request.data as Record<string, unknown> | null;
+  const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
+  if (!registrationId) throw new HttpsError("invalid-argument", "The race registration reference is invalid.");
+  const registrationRef = db.collection("eventRegistrations").doc(registrationId);
+  const snapshot = await registrationRef.get();
+  const registration = snapshot.data();
+  if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
+  return {registrationRef, registration};
+}
+
+// Reverses an admin or school confirmation so the entry can be verified again.
+// PayPal payments are excluded: their records must stay tied to the capture.
+export const unconfirmRaceRegistration = onCall(async (request) => {
+  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change race registrations.");
+  const {registrationRef, registration} = await loadRaceRegistration(request);
+  if (registration.paymentStatus !== "verified") {
+    throw new HttpsError("failed-precondition", "Only confirmed registrations can be marked unpaid.");
+  }
+  if (registration.paymentMethod !== "admin_confirmed" && registration.paymentMethod !== "school_sponsored") {
+    throw new HttpsError("failed-precondition", "PayPal payments cannot be marked unpaid here. Use the PayPal reconciliation tools.");
+  }
+  await registrationRef.update({
+    paymentStatus: "pending",
+    paymentMethod: FieldValue.delete(),
+    paidAt: null,
+    adminConfirmedAt: null,
+    adminConfirmedBy: null,
+    unconfirmedAt: FieldValue.serverTimestamp(),
+    unconfirmedBy: uid,
+  });
+  return {paymentStatus: "pending" as const};
+});
+
+// Cancels an entry but keeps its record and any payment history. It does not refund anything.
+export const cancelRaceRegistration = onCall(async (request) => {
+  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change race registrations.");
+  const {registrationRef, registration} = await loadRaceRegistration(request);
+  if (registration.registrationStatus === "cancelled") return {registrationStatus: "cancelled" as const};
+  await registrationRef.update({
+    registrationStatus: "cancelled",
+    cancelledAt: FieldValue.serverTimestamp(),
+    cancelledBy: uid,
+  });
+  return {registrationStatus: "cancelled" as const};
+});
+
+async function requireDonationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
+  if (!request.auth) throw new HttpsError("unauthenticated", message);
+  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
+  const role = adminDoc.data()?.role;
+  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
+    throw new HttpsError("permission-denied", "Only event staff can change donations.");
+  }
+  return request.auth.uid;
+}
+
+// Only donations that were not taken through PayPal (for example M-Pesa) can be confirmed or unmarked here.
+// PayPal donations keep their capture record and must be handled with the PayPal reconciliation tools.
+async function loadManualDonation(request: {data: unknown}) {
+  const data = request.data as Record<string, unknown> | null;
+  const donationId = typeof data?.donationId === "string" ? data.donationId.trim() : "";
+  if (!donationId) throw new HttpsError("invalid-argument", "The donation reference is invalid.");
+  const donationRef = db.collection("donations").doc(donationId);
+  const snapshot = await donationRef.get();
+  const donation = snapshot.data();
+  if (!snapshot.exists || !donation) throw new HttpsError("not-found", "We could not find this donation.");
+  if (typeof donation.provider === "string" && donation.provider.toLowerCase() === "paypal") {
+    throw new HttpsError("failed-precondition", "PayPal donations cannot be changed here. Use the PayPal reconciliation tools.");
+  }
+  return {donationRef, donation};
+}
+
+export const confirmGeneralDonation = onCall(async (request) => {
+  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const {donationRef, donation} = await loadManualDonation(request);
+  if (donation.paymentStatus === "verified") return {paymentStatus: "verified" as const};
+  await donationRef.update({
+    paymentStatus: "verified",
+    paymentMethod: "admin_confirmed",
+    paidAt: FieldValue.serverTimestamp(),
+    adminConfirmedAt: FieldValue.serverTimestamp(),
+    adminConfirmedBy: uid,
+  });
+  return {paymentStatus: "verified" as const};
+});
+
+export const unconfirmGeneralDonation = onCall(async (request) => {
+  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const {donationRef, donation} = await loadManualDonation(request);
+  if (donation.paymentStatus !== "verified") {
+    throw new HttpsError("failed-precondition", "Only confirmed donations can be marked unpaid.");
+  }
+  if (donation.paymentMethod !== "admin_confirmed") {
+    throw new HttpsError("failed-precondition", "Only donations confirmed by an administrator can be marked unpaid.");
+  }
+  await donationRef.update({
+    paymentStatus: "pending",
+    paymentMethod: FieldValue.delete(),
+    paidAt: null,
+    adminConfirmedAt: null,
+    adminConfirmedBy: null,
+    unconfirmedAt: FieldValue.serverTimestamp(),
+    unconfirmedBy: uid,
+  });
+  return {paymentStatus: "pending" as const};
+});
+
 export const listEventRegistrations = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in with an administrator account to view registrations.");
@@ -1095,7 +1335,8 @@ export const listEventRegistrations = onCall(async (request) => {
       gender: data.gender === "male" || data.gender === "female" ? data.gender : "",
       category,
       registrationTier: typeof data.registrationTier === "string" ? data.registrationTier : "Legacy registration",
-      feeKes: typeof data.feeKes === "number" ? data.feeKes : registrationFeeKes,
+      feeKes: typeof data.feeKes === "number" ? data.feeKes : null,
+      feeUsd: typeof data.feeUsd === "number" ? data.feeUsd : null,
       beneficiarySchoolName: typeof data.beneficiarySchoolName === "string" ? data.beneficiarySchoolName : "",
       schoolRepresentativeName: typeof data.schoolRepresentativeName === "string" ? data.schoolRepresentativeName : "",
       schoolRepresentativeEmail: typeof data.schoolRepresentativeEmail === "string" ? data.schoolRepresentativeEmail : "",
@@ -1106,6 +1347,8 @@ export const listEventRegistrations = onCall(async (request) => {
       paymentMethod: data.paymentMethod || data.paymentProvider || "",
       paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
       paymentReceipt: data.paymentReceipt || "",
+      paymentError: typeof data.paymentError === "string" ? data.paymentError : "",
+      registrationStatus: data.registrationStatus === "cancelled" ? "cancelled" : "active",
       createdAt,
     };
   });
@@ -1124,12 +1367,14 @@ export const listGeneralDonations = onCall(async (request) => {
     throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
   }
 
+  const includeTestRecords = typeof request.data === "object" && request.data !== null && !Array.isArray(request.data) &&
+    (request.data as Record<string, unknown>).includeTestRecords === true;
   const snapshot = await db.collection("donations")
     .orderBy("createdAt", "desc")
     .limit(1000)
     .get();
 
-  const donations = snapshot.docs.filter((document) => document.data().paymentStatus === "verified").slice(0, 500).map((document) => {
+  const donations = filterAdminDonationRows(snapshot.docs, includeTestRecords).slice(0, 500).map((document) => {
     const data = document.data();
     const createdAt = data.createdAt && typeof data.createdAt.toDate === "function" ?
       data.createdAt.toDate().toISOString() : "";
@@ -1149,6 +1394,8 @@ export const listGeneralDonations = onCall(async (request) => {
       paymentReceipt: typeof data.paymentReceipt === "string" ? data.paymentReceipt : "",
       paymentReference: typeof data.paymentReference === "string" ? data.paymentReference : document.id,
       createdAt,
+      paymentMethod: typeof data.paymentMethod === "string" ? data.paymentMethod : "",
+      isTest: data.isTest === true,
     };
   });
 
@@ -1278,6 +1525,7 @@ export const listEventSponsors = onCall(async (request) => {
         amount: data.amount,
         status: data.status,
         logoSubmitted: data.logoSubmitted === true,
+        inKindContribution: typeof data.inKindContribution === "string" ? data.inKindContribution : "",
       };
     }),
   };
@@ -1313,6 +1561,10 @@ export const saveEventSponsor = onCall(async (request) => {
   if (typeof data.logoSubmitted !== "boolean") {
     throw new HttpsError("invalid-argument", "Choose whether the sponsor logo was submitted.");
   }
+  const inKindContribution = typeof data.inKindContribution === "string" ? data.inKindContribution.trim().replace(/\s+/g, " ") : "";
+  if (inKindContribution.length > 300) {
+    throw new HttpsError("invalid-argument", "Describe the other contribution in up to 300 characters.");
+  }
   const sponsorId = typeof data.id === "string" ? data.id.trim() : "";
   const sponsorRef = sponsorId ? db.collection("eventSponsors").doc(sponsorId) : db.collection("eventSponsors").doc();
   const existing = sponsorId ? await sponsorRef.get() : null;
@@ -1328,6 +1580,7 @@ export const saveEventSponsor = onCall(async (request) => {
     amount,
     status,
     logoSubmitted: data.logoSubmitted,
+    inKindContribution: inKindContribution || FieldValue.delete(),
     ...(existing?.exists ? {} : {createdAt: FieldValue.serverTimestamp()}),
     updatedAt: FieldValue.serverTimestamp(),
   }, {merge: true});
@@ -1424,4 +1677,80 @@ export const listSponsorInquiries = onCall(async (request) => {
   }).sort((left, right) => right.submittedAt.localeCompare(left.submittedAt));
 
   return {inquiries};
+});
+
+/** Returns an admin-only donations report for an inclusive Nairobi calendar-date range. */
+export const getAdminReport = onCall(async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in with an administrator account to view reports.");
+  const adminSnapshot = await db.doc(`admins/${request.auth.uid}`).get();
+  if (!adminSnapshot.exists || !isSupportedReportAdminRole(adminSnapshot.data()?.role)) {
+    throw new HttpsError("permission-denied", "Only staff or superadmins can view reports.");
+  }
+
+  const data = request.data as Record<string, unknown> | null;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new HttpsError("invalid-argument", "Provide reportType, startDate, and endDate.");
+  }
+  if (data.reportType !== "donations") {
+    throw new HttpsError("invalid-argument", "Unsupported reportType. Supported reportType: donations.");
+  }
+  if (typeof data.startDate !== "string" || typeof data.endDate !== "string") {
+    throw new HttpsError("invalid-argument", "startDate and endDate must use YYYY-MM-DD format.");
+  }
+
+  let range;
+  try {
+    range = getNairobiDateRange(data.startDate, data.endDate);
+  } catch (error) {
+    throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "The report date range is invalid.");
+  }
+
+  const donations = db.collection("donations");
+  const [receivedSnapshot, createdDonationSnapshot, createdAttemptSnapshot] = await Promise.all([
+    donations
+      .where("paidAt", ">=", Timestamp.fromDate(range.start))
+      .where("paidAt", "<=", Timestamp.fromDate(range.end))
+      .get(),
+    donations
+      .where("createdAt", ">=", Timestamp.fromDate(range.start))
+      .where("createdAt", "<=", Timestamp.fromDate(range.end))
+      .get(),
+    db.collection("donationAttempts")
+      .where("createdAt", ">=", Timestamp.fromDate(range.start))
+      .where("createdAt", "<=", Timestamp.fromDate(range.end))
+      .get(),
+  ]);
+
+  // A missing paidAt cannot be located by a date-range query. Scan only verified
+  // records with a narrow projection, paging results so the full collection is
+  // never materialized in memory; these rows are used for warnings only.
+  const verifiedRecordsMissingDate: DonationReportRecord[] = [];
+  let page = await donations.where("paymentStatus", "==", "verified")
+    .select("paidAt", "isTest", "paymentStatus")
+    .limit(500)
+    .get();
+  while (!page.empty) {
+    for (const document of page.docs) {
+      const record = {id: document.id, ...document.data()} as DonationReportRecord;
+      if (!record.paidAt) verifiedRecordsMissingDate.push(record);
+    }
+    if (page.size < 500) break;
+    page = await donations.where("paymentStatus", "==", "verified")
+      .select("paidAt", "isTest", "paymentStatus")
+      .startAfter(page.docs[page.docs.length - 1])
+      .limit(500)
+      .get();
+  }
+
+  const toRecords = (snapshot: typeof receivedSnapshot): DonationReportRecord[] => snapshot.docs.map((document) => ({
+    id: document.id,
+    ...document.data(),
+  }));
+  return aggregateDonationsReport({
+    range,
+    receivedRecords: toRecords(receivedSnapshot),
+    createdRecords: [...toRecords(createdDonationSnapshot), ...toRecords(createdAttemptSnapshot)],
+    verifiedRecordsMissingDate,
+    knownCurrencies: [donationCurrency],
+  });
 });

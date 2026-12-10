@@ -1,12 +1,12 @@
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, User } from "firebase/auth";
+import { signInWithEmailAndPassword, signOut, onAuthStateChanged, User } from "firebase/auth";
 import { getFirestore, doc, getDoc } from "firebase/firestore";
-import { firebaseApp } from "./firebase";
+import { auth, firebaseApp } from "./firebase";
 
+export { auth };
 export { onAuthStateChanged, signInWithEmailAndPassword };
 
 // The public site can render without Firebase config (for example, in an
 // unconfigured Pages preview). Firebase-backed actions stay unavailable then.
-export const auth = firebaseApp ? getAuth(firebaseApp) : null;
 export const db = firebaseApp ? getFirestore(firebaseApp) : null;
 
 export interface AdminUser {

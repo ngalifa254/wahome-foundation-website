@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase"; // Uses existing functions export from lib/firebase.ts
+import {RACE_REGISTRATION_PRICING} from "../../functions/src/racePricing";
 
 export type Category = "Children's Fun Run" | "5KM Run/Walk" | "10KM Run" | "21KM Half Marathon";
 type RegistrationTier = "Regular" | "VIP" | "VVIP" | "Beneficiary school student";
@@ -31,7 +32,7 @@ interface RegisterEventPayload {
 interface RegisterEventResponse {
   registrationId: string;
   paymentStatus: "pending";
-  feeKes?: number;
+  feeKes: number;
 }
 
 export interface RegistrationConfirmation {
@@ -160,12 +161,11 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         turnstileToken,
       });
 
-      const tierFees: Record<RegistrationTier, number> = { Regular: 500, VIP: 1000, VVIP: 1500, "Beneficiary school student": 0 };
       onRegistered?.({
         registrationId: result.data.registrationId,
         category: formData.category,
         tier: formData.registrationTier,
-        feeKes: typeof result.data.feeKes === "number" ? result.data.feeKes : tierFees[formData.registrationTier],
+        feeKes: result.data.feeKes,
       });
       setFormData({
         fullName: "", age: "", gender: "", category: "21KM Half Marathon", registrationTier: "Regular", email: "", phone: "",
@@ -188,16 +188,12 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
   return (
     <div className="w-full">
       {/* Header */}
-      <div className="relative mb-8">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
-          <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-          <span>Participant Registration</span>
-        </div>
-        <h2 className="mt-3 text-3xl font-black tracking-tight text-slate-900 md:text-4xl">
-          Take your place at the start
+      <div className="relative mb-8 px-6 pt-6 md:px-8 md:pt-8">
+        <h2 className="text-2xl font-bold tracking-tight text-[#1F3A52] md:text-3xl">
+          Participant registration
         </h2>
         <p className="mt-2 text-sm text-slate-600">
-          Registration fee depends on your selected tier. Paid registrations remain pending until an administrator confirms payment; beneficiary school students register free through a school representative.
+          Registration fee depends on your selected tier. After you register, you can pay by PayPal or card, or by M-Pesa Paybill. M-Pesa payments are confirmed by the Foundation; beneficiary school students register free through a school representative.
         </p>
       </div>
 
@@ -270,9 +266,9 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Registration package *</label>
             <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
-              <option value="Regular">Regular — KES 500 (entry ticket)</option>
-              <option value="VIP">VIP — KES 1,000 (ticket, medal, VIP tent access)</option>
-              <option value="VVIP">VVIP — KES 1,500 (ticket, medal, T-Shirt, sponsor lounge)</option>
+              <option value="Regular">Regular — KES {RACE_REGISTRATION_PRICING.Regular.kes.toLocaleString("en-KE")} or USD {RACE_REGISTRATION_PRICING.Regular.usd} (entry ticket)</option>
+              <option value="VIP">VIP — KES {RACE_REGISTRATION_PRICING.VIP.kes.toLocaleString("en-KE")} or USD {RACE_REGISTRATION_PRICING.VIP.usd} (ticket, medal, VIP tent access)</option>
+              <option value="VVIP">VVIP — KES {RACE_REGISTRATION_PRICING.VVIP.kes.toLocaleString("en-KE")} or USD {RACE_REGISTRATION_PRICING.VVIP.usd} (ticket, medal, T-Shirt, sponsor lounge)</option>
               <option value="Beneficiary school student">Beneficiary school student — Free</option>
             </select>
           </div>
