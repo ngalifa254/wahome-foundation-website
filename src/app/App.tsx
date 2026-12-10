@@ -247,6 +247,7 @@ function DonateModal({
   const [method, setMethod] = useState<"paypal" | "mpesa">("paypal");
   const [mpesaAmount, setMpesaAmount] = useState("");
   const [mpesaCode, setMpesaCode] = useState("");
+  const [mpesaPhone, setMpesaPhone] = useState("");
   const [mpesaToken, setMpesaToken] = useState("");
   const [mpesaTokenReset, setMpesaTokenReset] = useState(0);
   const [mpesaSubmitting, setMpesaSubmitting] = useState(false);
@@ -308,11 +309,11 @@ function DonateModal({
     setMpesaSubmitting(true);
     try {
       const recordMpesa = httpsCallable<
-        {firstName: string; lastName: string; email: string; amountKes: number; code: string; turnstileToken: string},
+        {firstName: string; lastName: string; email: string; phone: string; amountKes: number; code: string; turnstileToken: string},
         {donationId: string; paymentStatus: "pending"}
       >(functions, "recordMpesaDonation");
       const code = mpesaCode.trim().toUpperCase();
-      await recordMpesa({firstName, lastName, email, amountKes: Number(mpesaAmount), code, turnstileToken: mpesaToken});
+      await recordMpesa({firstName, lastName, email, phone: mpesaPhone, amountKes: Number(mpesaAmount), code, turnstileToken: mpesaToken});
       setMpesaReceivedCode(code);
     } catch (cause) {
       // Strip the trailing HTTP status the callable adds, such as " [409]", so donors see only the sentence.
@@ -570,6 +571,20 @@ function DonateModal({
                   placeholder="Enter amount in KES"
                   value={mpesaAmount}
                   onChange={(e) => setMpesaAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDE3E8] text-sm focus:outline-none focus:border-[#2C6E9E]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="mpesa-phone" className="block text-xs font-semibold text-[#1F3A52] mb-1">Phone number *</label>
+                <input
+                  id="mpesa-phone"
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  placeholder="e.g. 0712 345 678"
+                  value={mpesaPhone}
+                  onChange={(e) => setMpesaPhone(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDE3E8] text-sm focus:outline-none focus:border-[#2C6E9E]"
                 />
               </div>

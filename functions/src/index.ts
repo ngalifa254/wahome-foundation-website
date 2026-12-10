@@ -387,6 +387,7 @@ export const recordMpesaDonation = onCall({
     await db.collection("donations").doc(donationId).create({
       donorName: [input.firstName, input.lastName].filter(Boolean).join(" "),
       donorEmail: input.email,
+      donorPhone: input.phone,
       amount: input.amountKes,
       currency: "KES",
       provider: "mpesa",
