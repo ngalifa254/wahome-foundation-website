@@ -11,7 +11,8 @@ import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminTeamRow} from "./adminTeam.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
-import {createRaceOrderForRegistration, formatRaceUsdPrice, getRaceTierPricing, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
 const turnstileSecret = defineSecret("TURNSTILE_SECRET_KEY");
@@ -670,6 +671,7 @@ export const reconcileRacePayPalCapture = onCall({
     await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
     throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
   }
+  const expectedUsd = expectedRaceCaptureUsd(registration);
   let resolvedCaptureId = captureId;
   if (!resolvedCaptureId) {
     if (typeof registration.paypalOrderId !== "string" || !registration.paypalOrderId) {
@@ -679,7 +681,7 @@ export const reconcileRacePayPalCapture = onCall({
       resolvedCaptureId = await findPayPalCaptureIdByOrderId({
         clientId: paypalClientId.value(),
         clientSecret: paypalClientSecret.value(),
-        amount: formatRaceUsdPrice(pricing.usd),
+        amount: expectedUsd,
         currency: donationCurrency,
         reference: registrationId,
         description: "Miles for Minds Run 2027 registration",
@@ -694,7 +696,7 @@ export const reconcileRacePayPalCapture = onCall({
     capture = await getPayPalCapture({
       clientId: paypalClientId.value(),
       clientSecret: paypalClientSecret.value(),
-      amount: formatRaceUsdPrice(pricing.usd),
+      amount: expectedUsd,
       currency: donationCurrency,
       reference: registrationId,
       description: "Miles for Minds Run 2027 registration",
@@ -712,7 +714,7 @@ export const reconcileRacePayPalCapture = onCall({
   const matchesRegistration = capture.custom_id === registrationId ||
     (typeof registration.paypalOrderId === "string" &&
       capture.supplementary_data?.related_ids?.order_id === registration.paypalOrderId);
-  if (!isMatchingRaceCapture(registration.registrationTier, capture, registrationId, registration.paypalOrderId) || !matchesRegistration) {
+  if (!isMatchingRaceCapture(registration.registrationTier, capture, registrationId, registration.paypalOrderId, expectedUsd) || !matchesRegistration) {
     await registrationRef.update({paymentError: "PayPal payment amount or currency did not match this registration package."});
     throw new HttpsError("failed-precondition", "This completed capture does not match the selected race registration.");
   }
@@ -941,7 +943,7 @@ export const paypalWebhook = onRequest({
     const currency = capture?.amount?.currency_code;
     const orderId = capture?.supplementary_data?.related_ids?.order_id;
     const referenceId = capture?.custom_id;
-    if (!captureId || capture?.status !== "COMPLETED") {
+    if (!captureId || !isSupportedWebhookCapture(capture) || !amount) {
       response.status(200).send("Capture does not match a supported payment");
       return;
     }
@@ -973,7 +975,7 @@ export const paypalWebhook = onRequest({
         isDonation = docData.provider === "paypal";
       }
     }
-    if (docRef && isDonation && currency === donationCurrency && typeof docData?.amount === "number" && docData.amount.toFixed(2) === amount) {
+    if (docRef && isDonation && typeof docData?.amount === "number" && docData.amount.toFixed(2) === amount) {
       await finalizeDonationAttempt(docRef, captureId, orderId || docRef.id, true);
       response.status(200).send("Donation updated");
       return;
@@ -993,7 +995,7 @@ export const paypalWebhook = onRequest({
     ));
     if (docRef && docData?.eventSlug === eventSlug && registrationReferenceMatches) {
       const pricing = getRaceTierPricing(docData.registrationTier);
-      const matchingCapture = isMatchingRaceCapture(docData.registrationTier, capture, docRef.id, docData.paypalOrderId);
+      const matchingCapture = isMatchingRaceCapture(docData.registrationTier, capture, docRef.id, docData.paypalOrderId, expectedRaceCaptureUsd(docData));
       if (!pricing || !matchingCapture) {
         if (docData.paymentStatus !== "verified") {
           await docRef.update({paymentError: !pricing ?
@@ -1094,10 +1096,12 @@ export const captureRacePayPalOrder = onCall({
     await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
     throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
   }
-  if (registration.paymentProvider !== "paypal" || registration.paypalOrderId !== orderId || registration.paypalOrderAmountUsd !== pricing.usd) {
+  const legacyOrder = isLegacyRaceOrder(registration);
+  if (registration.paymentProvider !== "paypal" || registration.paypalOrderId !== orderId || (!legacyOrder && registration.paypalOrderAmountUsd !== pricing.usd)) {
     throw new HttpsError("failed-precondition", "The PayPal order does not match this race registration.");
   }
 
+  const expectedUsd = expectedRaceCaptureUsd(registration);
   let verifiedCapture;
   try {
     verifiedCapture = await verifyRacePayment(registration.registrationTier, registrationId, orderId, async (input) => {
@@ -1114,7 +1118,7 @@ export const captureRacePayPalOrder = onCall({
       const capture = capturedOrder?.purchase_units?.[0]?.payments?.captures?.[0];
       const reference = capturedOrder?.purchase_units?.[0]?.reference_id;
       return capture ? {...capture, reference_id: reference} : null;
-    });
+    }, expectedUsd);
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
     if (message.includes("did not match this registration package")) {

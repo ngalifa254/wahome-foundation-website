@@ -26,6 +26,11 @@ const NOT_ELIGIBLE_MESSAGE =
   "This registration package is not eligible for PayPal checkout.";
 
 /**
+ * The USD amount main used for every race PayPal order, whatever the tier.
+ */
+export const LEGACY_RACE_ORDER_USD = "8.00";
+
+/**
  * Looks up the paid price for a registration tier.
  * @param {unknown} tier The registration tier stored on the record.
  * @return {object|null} The price with kes and usd, or null when the tier
@@ -71,11 +76,44 @@ export async function createRaceOrderForRegistration<T>(
 }
 
 /**
+ * Tells whether a stored race registration has a PayPal order that main
+ * created before paypalOrderAmountUsd existed.
+ * @param {object} registration The stored registration fields.
+ * @return {boolean} True for a legacy order, false otherwise.
+ */
+export function isLegacyRaceOrder(registration: {
+  paypalOrderId?: unknown;
+  paypalOrderAmountUsd?: unknown;
+}): boolean {
+  return typeof registration.paypalOrderId === "string" &&
+    registration.paypalOrderId.length > 0 &&
+    typeof registration.paypalOrderAmountUsd !== "number";
+}
+
+/**
+ * Returns the USD amount a capture of this registration's order must equal.
+ * Legacy orders were all created at 8.00; newer orders use the tier price.
+ * @param {object} registration The stored registration fields.
+ * @return {string} The expected amount with two decimal places.
+ */
+export function expectedRaceCaptureUsd(registration: {
+  registrationTier?: unknown;
+  paypalOrderId?: unknown;
+  paypalOrderAmountUsd?: unknown;
+}): string {
+  if (isLegacyRaceOrder(registration)) return LEGACY_RACE_ORDER_USD;
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  return formatRaceUsdPrice(pricing ? pricing.usd : 0);
+}
+
+/**
  * Checks that a PayPal capture matches the registration's tier and identity.
  * @param {unknown} tier The registration tier stored on the record.
  * @param {RacePayPalCapture} capture The capture returned by PayPal.
  * @param {string} registrationId The registration document id.
  * @param {string} [orderId] The PayPal order id, if known.
+ * @param {string} [expectedUsd] The amount the capture must equal; defaults
+ *   to the tier price.
  * @return {boolean} True when the capture is completed, in USD, for the
  *   right amount and refers to this registration.
  */
@@ -84,14 +122,16 @@ export function isMatchingRaceCapture(
   capture: RacePayPalCapture,
   registrationId: string,
   orderId?: string,
+  expectedUsd?: string,
 ): boolean {
   const pricing = getRaceTierPricing(tier);
   const relatedOrderId = capture.supplementary_data?.related_ids?.order_id;
   const referenceMatches = capture.reference_id === registrationId ||
     capture.custom_id === registrationId ||
     Boolean(orderId && relatedOrderId === orderId);
-  const amountMatches = Number(capture.amount?.value).toFixed(2) ===
+  const expected = expectedUsd ??
     formatRaceUsdPrice(pricing ? pricing.usd : 0);
+  const amountMatches = Number(capture.amount?.value).toFixed(2) === expected;
   return Boolean(pricing && capture.status === "COMPLETED" &&
     capture.amount?.currency_code === "USD" &&
     amountMatches &&
@@ -105,6 +145,8 @@ export function isMatchingRaceCapture(
  * @param {string} registrationId The registration document id.
  * @param {string} orderId The PayPal order id.
  * @param {Function} captureWithPayPal Captures the order with PayPal.
+ * @param {string} [expectedUsd] The amount the capture must equal; defaults
+ *   to the tier price.
  * @return {Promise<object>} The capture and the verified payment fields.
  */
 export async function verifyRacePayment(
@@ -114,20 +156,22 @@ export async function verifyRacePayment(
   captureWithPayPal: (
     input: RacePayPalOrderInput,
   ) => Promise<RacePayPalCapture | null>,
+  expectedUsd?: string,
 ): Promise<{
   capture: RacePayPalCapture;
   paymentFields: {feeKes: number; feeUsd: number};
 }> {
   const pricing = getRaceTierPricing(tier);
   if (!pricing) throw new Error(NOT_ELIGIBLE_MESSAGE);
+  const expected = expectedUsd ?? formatRaceUsdPrice(pricing.usd);
   const capture = await captureWithPayPal({
-    amount: formatRaceUsdPrice(pricing.usd),
+    amount: expected,
     currency: "USD",
     reference: registrationId,
     description: "Miles for Minds Run 2027 registration",
   });
   if (!capture ||
-    !isMatchingRaceCapture(tier, capture, registrationId, orderId)) {
+    !isMatchingRaceCapture(tier, capture, registrationId, orderId, expected)) {
     throw new Error(
       "PayPal payment amount or currency did not match " +
       "this registration package.",
