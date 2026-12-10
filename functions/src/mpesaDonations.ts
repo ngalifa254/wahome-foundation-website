@@ -2,6 +2,7 @@ export interface MpesaDonationInput {
   firstName: string;
   lastName: string;
   email: string;
+  phone: string;
   amountKes: number;
   code: string;
 }
@@ -40,6 +41,33 @@ function cleanName(value: unknown, label: string, required: boolean): string {
 }
 
 /**
+ * Validates a required Kenyan mobile number and returns it in the 2547XXXXXXXX
+ * form. Accepts 07XX, 01XX, 2547XX and +2547XX, with spaces, dashes or
+ * brackets allowed between digits.
+ * @param {unknown} value The raw phone value from the request.
+ * @return {string} The phone number as 2547XXXXXXXX.
+ */
+export function normalizeKenyanPhone(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    throw new MpesaDonationError("Please enter your phone number.");
+  }
+  if (typeof value !== "string") {
+    throw new MpesaDonationError("Please enter a valid phone number.");
+  }
+  const compact = value.replace(/[\s()-]/g, "");
+  const local = /^0([17]\d{8})$/.exec(compact);
+  const international = /^(?:\+?254)([17]\d{8})$/.exec(compact);
+  const digits = local ?? international;
+  if (!digits) {
+    throw new MpesaDonationError(
+      "Enter a valid Kenyan phone number, such as 0712 345 678 or " +
+      "+254 712 345 678.",
+    );
+  }
+  return `254${digits[1]}`;
+}
+
+/**
  * Checks a donor-reported M-Pesa payment. Nothing here trusts the browser:
  * every field is re-validated and normalised before a pending donation is
  * written.
@@ -51,6 +79,7 @@ export function normalizeMpesaDonation(
 ): MpesaDonationInput {
   const firstName = cleanName(data.firstName, "first name", true);
   const lastName = cleanName(data.lastName, "last name", false);
+  const phone = normalizeKenyanPhone(data.phone);
 
   let email = "";
   if (data.email !== undefined && data.email !== null && data.email !== "") {
@@ -83,5 +112,5 @@ export function normalizeMpesaDonation(
     );
   }
 
-  return {firstName, lastName, email, amountKes, code};
+  return {firstName, lastName, email, phone, amountKes, code};
 }
