@@ -42,14 +42,12 @@ import logoSneakerama from "@/imports/sneakerama.PNG";
 import logoTufahaResort from "@/imports/tufaharesort.PNG";
 import logoKenyaRedCross from "@/imports/kenya-red-cross.svg";
 
-import { useState, useEffect, useRef, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { httpsCallable } from "firebase/functions";
 import { motion, AnimatePresence } from 'motion/react';
 import EventRegistrationsDashboard from "./EventRegistrationsDashboard";
 import AdminLoginForm from "./components/AdminLoginForm";
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
-import TurnstileField from "./components/TurnstileField";
-import { MPESA_PAYBILL } from "@/lib/mpesa";
 import { onAuthStateChanged, auth, signOutAdmin } from "../lib/adminAuth";
 import { functions } from "../lib/firebase";
 // Utility function to shuffle array
@@ -244,14 +242,6 @@ function DonateModal({
   const donationAttemptRecordIdRef = useRef<string | null>(null);
   const donationAttemptIdRef = useRef<string | null>(null);
   const donationFormRef = useRef<HTMLFormElement>(null);
-  const [method, setMethod] = useState<"paypal" | "mpesa">("paypal");
-  const [mpesaAmount, setMpesaAmount] = useState("");
-  const [mpesaCode, setMpesaCode] = useState("");
-  const [mpesaToken, setMpesaToken] = useState("");
-  const [mpesaTokenReset, setMpesaTokenReset] = useState(0);
-  const [mpesaSubmitting, setMpesaSubmitting] = useState(false);
-  const [mpesaError, setMpesaError] = useState("");
-  const [mpesaReceivedCode, setMpesaReceivedCode] = useState("");
 
   useEffect(() => {
     if (isOpen && initialAmount) setAmount(String(initialAmount));
@@ -294,52 +284,9 @@ function DonateModal({
     setPaymentError(cause instanceof Error ? cause.message : "PayPal could not complete the donation. Please try again.");
   }, []);
 
-  // Records a donor-reported M-Pesa payment. It stays pending until staff match the code to the M-Pesa statement.
-  const handleMpesaSubmit = async () => {
-    setMpesaError("");
-    if (!functions) {
-      setMpesaError("Donations are unavailable right now. Please try again later.");
-      return;
-    }
-    if (import.meta.env.VITE_TURNSTILE_SITE_KEY && !mpesaToken) {
-      setMpesaError("Complete the spam protection check before submitting.");
-      return;
-    }
-    setMpesaSubmitting(true);
-    try {
-      const recordMpesa = httpsCallable<
-        {firstName: string; lastName: string; email: string; amountKes: number; code: string; turnstileToken: string},
-        {donationId: string; paymentStatus: "pending"}
-      >(functions, "recordMpesaDonation");
-      const code = mpesaCode.trim().toUpperCase();
-      await recordMpesa({firstName, lastName, email, amountKes: Number(mpesaAmount), code, turnstileToken: mpesaToken});
-      setMpesaReceivedCode(code);
-    } catch (cause) {
-      // Strip the trailing HTTP status the callable adds, such as " [409]", so donors see only the sentence.
-      setMpesaError((cause instanceof Error ? cause.message : "We could not record your M-Pesa payment. Please try again.").replace(/\s*\[\d{3}\]$/, ""));
-      setMpesaTokenReset((count) => count + 1);
-    } finally {
-      setMpesaSubmitting(false);
-    }
-  };
-
-  const handleDonateFormSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (method === "mpesa") void handleMpesaSubmit();
-  };
-
   const closeDonationModal = () => {
     donationAttemptIdRef.current = null;
     donationAttemptRecordIdRef.current = null;
-    if (mpesaReceivedCode) {
-      setMpesaReceivedCode("");
-      setMpesaCode("");
-      setMpesaAmount("");
-      setMpesaError("");
-      setFirstName("");
-      setLastName("");
-      setEmail("");
-    }
     if (submitted) {
       setSubmitted(false);
       setDonationReceipt("");
@@ -363,7 +310,7 @@ function DonateModal({
             className="font-bold text-lg"
             style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
           >
-            {submitted ? "Donation confirmed" : mpesaReceivedCode ? "Thank you" : "Support Wahome Foundation"}
+            {submitted ? "Donation confirmed" : "Support Wahome Foundation"}
           </h2>
           <button
             type="button"
@@ -401,43 +348,9 @@ function DonateModal({
             <h3 className="text-xl font-bold text-[#1F3A52]">Confirming your donation</h3>
             <p className="text-sm text-[#5B6670]">Please wait while PayPal confirms your payment.</p>
           </div>
-        ) : mpesaReceivedCode ? (
-          <div className="donation-confirmation p-10 text-center space-y-4" role="status" aria-live="polite">
-            <div className="w-16 h-16 bg-[#F1F4F7] text-[#2C6E9E] rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
-              ✓
-            </div>
-            <h3 className="text-2xl font-bold text-[#1F3A52]">Thank you for giving!</h3>
-            <p className="text-[#5B6670] text-sm max-w-md mx-auto">
-              We have your M-Pesa confirmation code <strong>{mpesaReceivedCode}</strong>. We will confirm your donation once we match it to our M-Pesa statement.
-            </p>
-            <button
-              type="button"
-              onClick={closeDonationModal}
-              className="mt-4 px-6 py-3 bg-[#2C6E9E] text-white font-semibold rounded-xl hover:bg-[#16324A] transition-colors"
-            >
-              Close Window
-            </button>
-          </div>
         ) : (
-          <form ref={donationFormRef} className="p-6 md:p-8 space-y-8 max-h-[80vh] overflow-y-auto" onSubmit={handleDonateFormSubmit}>
-            <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-xl border border-[#2C6E9E] p-1">
-              {(["paypal", "mpesa"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={method === option}
-                  onClick={() => {
-                    setMethod(option);
-                    setMpesaError("");
-                  }}
-                  className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${method === option ? "bg-[#2C6E9E] text-white" : "bg-white text-[#2C6E9E] hover:bg-[#F1F4F7]"}`}
-                >
-                  {option === "paypal" ? "PayPal or card" : "M-Pesa"}
-                </button>
-              ))}
-            </div>
-
-            {method === "paypal" && <div>
+          <form ref={donationFormRef} className="p-6 md:p-8 space-y-8 max-h-[80vh] overflow-y-auto" onSubmit={(event) => event.preventDefault()}>
+            <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-bold text-lg text-[#1F3A52]">
                   How much would you like to contribute today?
@@ -465,7 +378,7 @@ function DonateModal({
                   className="w-full pl-14 pr-4 py-3.5 rounded-xl border border-[#DDE3E8] text-sm font-semibold focus:outline-none focus:border-[#2C6E9E] text-[#1F3A52]"
                 />
               </div>
-            </div>}
+            </div>
 
             <div className="space-y-3">
               <h3 className="font-bold text-base text-[#1F3A52]">Who&apos;s Giving Today?</h3>
@@ -511,7 +424,7 @@ function DonateModal({
               </div>
             </div>
 
-            {method === "paypal" && <div className="space-y-4">
+            <div className="space-y-4">
               <h3 className="font-bold text-base text-[#1F3A52]">Pay securely with PayPal</h3>
               <p className="text-xs text-[#5B6670]">Your donation is charged in US dollars. You can pay with your PayPal account or an available card at checkout.</p>
 
@@ -535,69 +448,15 @@ function DonateModal({
                   </span>
                 </div>
               </div>
-            </div>}
+            </div>
 
-            {method === "paypal" && paymentError && <p className="text-sm text-red-700" role="alert">{paymentError}</p>}
-            {method === "paypal" && <PayPalCheckoutButton
+            {paymentError && <p className="text-sm text-red-700" role="alert">{paymentError}</p>}
+            <PayPalCheckoutButton
               createOrder={handleCreateDonationOrder}
               onApprove={handleDonationApproval}
               onError={handleDonationError}
               scrollContainerRef={donationFormRef}
-            />}
-
-            {method === "mpesa" && <>
-              <div className="space-y-3">
-                <h3 className="font-bold text-base text-[#1F3A52]">Pay with M-Pesa</h3>
-                <ol className="list-decimal pl-5 space-y-1 text-sm text-[#1F3A52]">
-                  <li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li>
-                  <li>Select <strong>Pay Bill</strong>.</li>
-                  <li>Business Number: <strong>{MPESA_PAYBILL.businessNumber}</strong></li>
-                  <li>Account Number: <strong>{MPESA_PAYBILL.accountNumber}</strong></li>
-                  <li>Enter your donation amount below and complete payment with your PIN.</li>
-                  <li>Enter the confirmation code from the M-Pesa SMS below, then press <strong>I have paid</strong>.</li>
-                </ol>
-              </div>
-
-              <div>
-                <label htmlFor="mpesa-amount" className="block text-xs font-semibold text-[#1F3A52] mb-1">Amount in KES *</label>
-                <input
-                  id="mpesa-amount"
-                  type="number"
-                  required
-                  min="10"
-                  max="500000"
-                  step="1"
-                  placeholder="Enter amount in KES"
-                  value={mpesaAmount}
-                  onChange={(e) => setMpesaAmount(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDE3E8] text-sm focus:outline-none focus:border-[#2C6E9E]"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="mpesa-code" className="block text-xs font-semibold text-[#1F3A52] mb-1">M-Pesa confirmation code *</label>
-                <input
-                  id="mpesa-code"
-                  required
-                  maxLength={10}
-                  autoComplete="off"
-                  placeholder="e.g. QWE123RTY4"
-                  value={mpesaCode}
-                  onChange={(e) => setMpesaCode(e.target.value.toUpperCase())}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDE3E8] text-sm uppercase tracking-wide focus:outline-none focus:border-[#2C6E9E]"
-                />
-              </div>
-
-              <TurnstileField action="donation_mpesa" resetKey={mpesaTokenReset} onTokenChange={setMpesaToken} />
-              {mpesaError && <p className="text-sm text-red-700" role="alert">{mpesaError}</p>}
-              <button
-                type="submit"
-                disabled={mpesaSubmitting}
-                className="w-full px-6 py-3 bg-[#2C6E9E] text-white font-semibold rounded-xl hover:bg-[#16324A] transition-colors disabled:opacity-50"
-              >
-                {mpesaSubmitting ? "Sending…" : "I have paid"}
-              </button>
-            </>}
+            />
           </form>
         )}
       </div>
