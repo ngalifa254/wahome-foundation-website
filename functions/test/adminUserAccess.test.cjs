@@ -7,15 +7,15 @@ describe("admin user management permissions", () => {
     assert.equal(hasAdminUserManagementAccess({role: "superadmin"}), true);
   });
 
-  it("requires the exact true permission value for staff", () => {
-    assert.equal(hasAdminUserManagementAccess({role: "staff", canManageUsers: true}), true);
-    assert.equal(hasAdminUserManagementAccess({role: "staff", canManageUsers: "true"}), false);
-    assert.equal(hasAdminUserManagementAccess({role: "staff", canManageUsers: false}), false);
+  it("lets staff manage users without an extra flag", () => {
+    assert.equal(hasAdminUserManagementAccess({role: "staff"}), true);
+    assert.equal(hasAdminUserManagementAccess({role: "staff", canManageUsers: false}), true);
   });
 
   it("rejects missing or unsupported admin roles", () => {
-    assert.equal(hasAdminUserManagementAccess({canManageUsers: true}), false);
-    assert.equal(hasAdminUserManagementAccess({role: "owner", canManageUsers: true}), false);
+    assert.equal(hasAdminUserManagementAccess({}), false);
+    assert.equal(hasAdminUserManagementAccess({role: "owner"}), false);
+    assert.equal(hasAdminUserManagementAccess({role: "staff "}), false);
   });
 
   it("lets only superadmins grant the superadmin role", () => {

@@ -831,7 +831,6 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
       email,
       displayName,
       role: requestedRole,
-      canManageUsers: false,
       createdBy: request.auth!.uid,
       createdAt: FieldValue.serverTimestamp(),
     });

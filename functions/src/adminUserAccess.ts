@@ -2,21 +2,19 @@ export type AdminRole = "staff" | "superadmin";
 
 export type AdminAccessRecord = {
   role?: unknown;
-  canManageUsers?: unknown;
 };
 
 /**
  * Checks whether a recognized admin account can manage other admin accounts.
+ * Both admin roles may manage the team. Only a superadmin can grant or remove
+ * the superadmin role: canGrantAdminRole and adminRemovalBlocker enforce that.
  * @param {AdminAccessRecord} record Firestore admin document data.
  * @return {boolean} Whether the account can manage admin users.
  */
 export function hasAdminUserManagementAccess(
   record: AdminAccessRecord,
 ): boolean {
-  const isAdminRole = record.role === "staff" || record.role === "superadmin";
-  return isAdminRole && (
-    record.canManageUsers === true || record.role === "superadmin"
-  );
+  return record.role === "staff" || record.role === "superadmin";
 }
 
 /**
