@@ -24,3 +24,30 @@ describe("admin user management permissions", () => {
     assert.equal(canGrantAdminRole("staff", "staff"), true);
   });
 });
+
+describe("admin removal rules", () => {
+  const {adminRemovalBlocker} = require("../lib/adminUserAccess.js");
+  const base = {callerUid: "me", callerRole: "superadmin", callerCanManageUsers: true, targetUid: "them", targetRole: "staff", superadminCount: 2};
+
+  it("allows a manager to remove a staff member", () => {
+    assert.equal(adminRemovalBlocker(base), null);
+    assert.equal(adminRemovalBlocker({...base, callerRole: "staff"}), null);
+  });
+
+  it("blocks callers without user-management access", () => {
+    assert.match(adminRemovalBlocker({...base, callerCanManageUsers: false}), /permission/);
+  });
+
+  it("blocks removing your own account", () => {
+    assert.match(adminRemovalBlocker({...base, targetUid: "me"}), /your own account/);
+  });
+
+  it("lets only superadmins remove a superadmin", () => {
+    assert.match(adminRemovalBlocker({...base, callerRole: "staff", targetRole: "superadmin"}), /Only a superadmin/);
+    assert.equal(adminRemovalBlocker({...base, targetRole: "superadmin"}), null);
+  });
+
+  it("never removes the last superadmin", () => {
+    assert.match(adminRemovalBlocker({...base, targetRole: "superadmin", superadminCount: 1}), /last superadmin/);
+  });
+});

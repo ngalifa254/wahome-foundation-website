@@ -6,7 +6,7 @@ import {randomBytes, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
-import {canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
+import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminTeamRow} from "./adminTeam.js";
@@ -858,6 +858,59 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
     displayName,
     role: requestedRole,
   };
+});
+
+/**
+ * Removes an admin account: deletes its role record and its sign-in account.
+ * Access ends at once because every admin function checks the role record.
+ */
+export const removeAdminUser = onCall({invoker: "public"}, async (request) => {
+  const context = await getAdminManagementContext(request.auth?.uid);
+  const callerUid = request.auth!.uid;
+  const data = request.data as Record<string, unknown> | null;
+  const targetUid = typeof data?.uid === "string" ? data.uid.trim() : "";
+  if (!targetUid || targetUid.length > 128 || targetUid.includes("/")) {
+    throw new HttpsError("invalid-argument", "Choose a team member to remove.");
+  }
+
+  const targetRef = db.collection("admins").doc(targetUid);
+  const removed = await db.runTransaction(async (transaction) => {
+    const targetDoc = await transaction.get(targetRef);
+    if (!targetDoc.exists) return null;
+    const targetRole = targetDoc.data()?.role;
+    const superadmins = await transaction.get(
+      db.collection("admins").where("role", "==", "superadmin").limit(2),
+    );
+    const blocker = adminRemovalBlocker({
+      callerUid,
+      callerRole: context.role,
+      callerCanManageUsers: context.canManageUsers,
+      targetUid,
+      targetRole,
+      superadminCount: superadmins.size,
+    });
+    if (blocker) throw new HttpsError("permission-denied", blocker);
+    transaction.delete(targetRef);
+    return {email: String(targetDoc.data()?.email ?? "")};
+  });
+  if (!removed) {
+    throw new HttpsError("not-found", "This team member was already removed.");
+  }
+
+  const auth = getAuth(app);
+  try {
+    await auth.deleteUser(targetUid);
+  } catch (error) {
+    const errorCode = typeof error === "object" && error !== null && "code" in error ?
+      String((error as {code: unknown}).code) : "";
+    if (errorCode !== "auth/user-not-found") {
+      // The role record is gone, so dashboard access has already ended.
+      console.error("Admin role removed but sign-in account deletion failed", targetUid,
+        error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  console.info("Admin account removed", {removedUid: targetUid, removedBy: callerUid});
+  return {uid: targetUid, email: removed.email};
 });
 
 export const ensurePayPalWebhook = onCall({

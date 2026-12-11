@@ -32,3 +32,37 @@ export function canGrantAdminRole(
   return requestedRole !== "superadmin" ||
     callerRole === "superadmin";
 }
+
+export type AdminRemovalCheck = {
+  callerUid: string;
+  callerRole: unknown;
+  callerCanManageUsers: boolean;
+  targetUid: string;
+  targetRole: unknown;
+  superadminCount: number;
+};
+
+/**
+ * Explains why an admin account may not be removed, or returns null when the
+ * removal is allowed. Admins cannot remove themselves, only a superadmin can
+ * remove a superadmin, and the last superadmin can never be removed.
+ * @param {AdminRemovalCheck} check The caller, target, and team facts.
+ * @return {string | null} A plain-language reason, or null when allowed.
+ */
+export function adminRemovalBlocker(check: AdminRemovalCheck): string | null {
+  if (!check.callerCanManageUsers) {
+    return "You do not have permission to remove administrators.";
+  }
+  if (check.callerUid === check.targetUid) {
+    return "You cannot remove your own account.";
+  }
+  if (check.targetRole === "superadmin") {
+    if (check.callerRole !== "superadmin") {
+      return "Only a superadmin can remove another superadmin.";
+    }
+    if (check.superadminCount <= 1) {
+      return "The last superadmin cannot be removed.";
+    }
+  }
+  return null;
+}

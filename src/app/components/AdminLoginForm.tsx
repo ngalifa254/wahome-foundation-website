@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { sendPasswordResetEmail } from "firebase/auth";
 import { signInWithEmailAndPassword, auth } from "../../lib/adminAuth";
 import { ShieldCheck, Lock, Mail, ArrowRight, AlertCircle, Sparkles } from "lucide-react";
 
@@ -11,6 +12,44 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState<"signin" | "reset">("signin");
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+
+  const switchMode = (next: "signin" | "reset") => {
+    setMode(next);
+    setError(null);
+    setResetMessage(null);
+    setPassword("");
+  };
+
+  const handleReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!auth) {
+      setError("Firebase Auth is not configured for this deployment.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setResetMessage(null);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetMessage(`If an admin account uses ${email.trim()}, a password reset link is on its way. Check your inbox and spam folder. The link expires in 1 hour.`);
+    } catch (err: unknown) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (code === "auth/user-not-found") {
+        // Same message as success, so the form never reveals which emails have accounts.
+        setResetMessage(`If an admin account uses ${email.trim()}, a password reset link is on its way. Check your inbox and spam folder. The link expires in 1 hour.`);
+      } else if (code === "auth/invalid-email") {
+        setError("Enter a valid email address.");
+      } else if (code === "auth/too-many-requests") {
+        setError("Too many requests. Wait a few minutes and try again.");
+      } else {
+        setError("The reset email could not be sent. Please try again.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +84,9 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
             Wahome Foundation Admin
           </h1>
           <p className="text-xs text-slate-500">
-            Secure sign-in for event management and ledger verification.
+            {mode === "reset"
+              ? "Enter your admin email and we'll send you a link to set a new password."
+              : "Secure sign-in for event management and ledger verification."}
           </p>
         </div>
 
@@ -57,8 +98,14 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
           </div>
         )}
 
+        {resetMessage && (
+          <div role="status" className="mb-5 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl">
+            {resetMessage}
+          </div>
+        )}
+
         {/* Form Fields */}
-        <form onSubmit={handleLogin} className="space-y-4">
+        <form onSubmit={mode === "reset" ? handleReset : handleLogin} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Admin Email Address
@@ -76,10 +123,15 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Password
-            </label>
+          {mode === "signin" && <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Password
+              </label>
+              <button type="button" onClick={() => switchMode("reset")} className="text-[11px] font-semibold text-[#2C6E9E] hover:underline">
+                Forgot password?
+              </button>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -91,16 +143,23 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
                 className="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-600 focus:bg-white transition"
               />
             </div>
-          </div>
+          </div>}
 
           <button
             type="submit"
             disabled={loading || !auth}
             className="w-full mt-2 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl transition flex items-center justify-center gap-2 shadow-xs"
           >
-            {loading ? "Authenticating..." : "Sign In to Portal"}
+            {mode === "reset"
+              ? (loading ? "Sending..." : "Send reset link")
+              : (loading ? "Authenticating..." : "Sign In to Portal")}
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
+          {mode === "reset" && (
+            <button type="button" onClick={() => switchMode("signin")} className="w-full text-[11px] font-semibold text-[#2C6E9E] hover:underline">
+              Back to sign in
+            </button>
+          )}
         </form>
 
         {/* Footer Security Tag */}

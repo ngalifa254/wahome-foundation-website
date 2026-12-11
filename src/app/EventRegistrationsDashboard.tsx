@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { sendPasswordResetEmail } from "firebase/auth";
+import { EmailAuthProvider, reauthenticateWithCredential, sendPasswordResetEmail, updatePassword } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase";
 import { auth } from "../lib/adminAuth";
@@ -22,7 +22,8 @@ import {
   UserPlus,
   UserRound,
   MoreHorizontal,
-  Settings as SettingsIcon
+  Settings as SettingsIcon,
+  UserMinus
 } from "lucide-react";
 
 export interface Registration {
@@ -253,6 +254,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [canCreateSuperadmin, setCanCreateSuperadmin] = useState(false);
   const [isCheckingUserAccess, setIsCheckingUserAccess] = useState(true);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
+  const addUserToggleRef = useRef<HTMLButtonElement>(null);
   const [newAdminName, setNewAdminName] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminRole, setNewAdminRole] = useState<"staff" | "superadmin">("staff");
@@ -266,6 +268,17 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [isLoadingTeam, setIsLoadingTeam] = useState(false);
   const [teamError, setTeamError] = useState("");
   const [teamPage, setTeamPage] = useState(1);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+  const [memberToRemove, setMemberToRemove] = useState<AdminTeamMember | null>(null);
+  const [isRemovingMember, setIsRemovingMember] = useState(false);
+  const [teamMessage, setTeamMessage] = useState("");
+  const [removeError, setRemoveError] = useState("");
   const [excelExportError, setExcelExportError] = useState("");
 
   const loadRegistrations = useCallback(async (quiet = false) => {
@@ -605,6 +618,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     }
   };
 
+  // Collapse the add-user form once the account is fully set up, keeping the
+  // confirmation visible in the Team section. Focus moves back to the toggle
+  // because the submit button the admin just used is about to unmount.
+  const closeAddUserForm = () => {
+    setIsAddUserOpen(false);
+    window.requestAnimationFrame(() => addUserToggleRef.current?.focus());
+  };
+
   const handleCreateAdminUser = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!functions) {
@@ -640,6 +661,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       try {
         await sendPasswordResetEmail(auth, createdUser.email);
         setAdminUserMessage(`${createdUser.displayName} was added. A password setup email was sent to ${createdUser.email}.`);
+        closeAddUserForm();
       } catch {
         setPendingSetupEmail(createdUser.email);
         setAdminUserError("The account was created, but the password setup email could not be sent. You can retry below.");
@@ -659,12 +681,86 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       await sendPasswordResetEmail(auth, pendingSetupEmail);
       setAdminUserMessage(`A password setup email was sent to ${pendingSetupEmail}.`);
       setPendingSetupEmail("");
+      closeAddUserForm();
     } catch {
       setAdminUserError("The password setup email could not be sent. Check Firebase Authentication email settings and try again.");
     } finally {
       setIsResendingSetupEmail(false);
     }
   };
+
+  const resetChangePasswordForm = () => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setPasswordError("");
+  };
+
+  const handleChangePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordMessage("");
+    const user = auth?.currentUser;
+    if (!user || !user.email) {
+      setPasswordError("Your session has ended. Sign in again to change your password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError("Use at least 8 characters for the new password.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError("The new passwords do not match.");
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPasswordError("Choose a new password that is different from your current one.");
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword));
+      await updatePassword(user, newPassword);
+      resetChangePasswordForm();
+      setIsChangePasswordOpen(false);
+      setPasswordMessage("Your password was changed. Use the new password next time you sign in.");
+    } catch (cause) {
+      const code = typeof cause === "object" && cause !== null && "code" in cause ? String((cause as {code: unknown}).code) : "";
+      if (code === "auth/wrong-password" || code === "auth/invalid-credential" || code === "auth/invalid-login-credentials") {
+        setPasswordError("Your current password is incorrect.");
+      } else if (code === "auth/weak-password" || code === "auth/password-does-not-meet-requirements") {
+        setPasswordError("That password is too weak. Use a longer password with a mix of letters, numbers, and symbols.");
+      } else if (code === "auth/too-many-requests") {
+        setPasswordError("Too many attempts. Wait a few minutes and try again.");
+      } else {
+        setPasswordError("Your password could not be changed. Please try again.");
+      }
+    } finally {
+      setIsChangingPassword(false);
+    }
+  };
+
+  const handleRemoveMember = async () => {
+    if (!functions || !memberToRemove) return;
+    setIsRemovingMember(true);
+    setRemoveError("");
+    setTeamMessage("");
+    try {
+      const removeAdminUser = httpsCallable<{uid: string}, {uid: string; email: string}>(functions, "removeAdminUser");
+      await removeAdminUser({uid: memberToRemove.id});
+      setTeamMessage(`${memberToRemove.displayName} was removed and can no longer sign in.`);
+      setMemberToRemove(null);
+      void loadAdminTeam();
+    } catch (cause) {
+      setRemoveError(cause instanceof Error ? cause.message : "Could not remove this team member.");
+    } finally {
+      setIsRemovingMember(false);
+    }
+  };
+
+  const currentUid = auth?.currentUser?.uid ?? "";
+  const canRemoveMember = (member: AdminTeamMember) =>
+    canManageUsers && member.id !== currentUid && (member.role !== "superadmin" || accountRole === "superadmin");
 
   const openSponsorEditor = (sponsor?: Sponsor) => {
     setSponsorSaveError("");
@@ -965,7 +1061,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       {mobileMenuOpen && <button type="button" aria-label="Close navigation menu" className="fixed inset-0 z-30 bg-[#10202B]/30 lg:hidden" onClick={() => setMobileMenuOpen(false)} />}
       <div className="flex min-h-screen">
         <aside className={`${mobileMenuOpen ? "fixed inset-y-0 left-0 z-40 flex" : "hidden"} w-64 shrink-0 flex-col border-r border-[#DDE3E8] bg-white lg:sticky lg:top-0 lg:flex lg:h-screen`}>
-          <div className="flex h-16 items-center border-b border-[#DDE3E8] px-5">
+          <div className="flex h-16 items-center px-5">
             <img src={mainLogo} alt="Wahome Foundation" className="h-auto w-44" />
             <button type="button" aria-label="Close navigation menu" className="ml-auto rounded border border-[#DDE3E8] p-1.5 text-[#5B6670] lg:hidden" onClick={() => setMobileMenuOpen(false)}><X className="h-4 w-4" /></button>
           </div>
@@ -1004,15 +1100,29 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
           </header>
           <main className="mx-auto w-full max-w-screen-2xl px-4 py-5 md:px-7 md:py-7">
         {activeView === "settings" && <section aria-label="Settings" className="admin-list-view">
-          <div className="admin-view-heading"><div><p>Your account and team.</p></div><button type="button" onClick={returnFromSettings} className="admin-quiet-button flex items-center gap-2"><ArrowLeft className="h-3.5 w-3.5" />Back to {previousViewRef.current === "donations" ? "General Donations" : previousViewRef.current === "inquiries" ? "Sponsor Enquiries" : previousViewRef.current === "reports" ? "Reports" : previousViewRef.current === "sponsors" ? "Sponsors" : "Registrations"}</button></div>
-          <section aria-labelledby="settings-account-heading" className="admin-settings-section"><h3 id="settings-account-heading" className="admin-section-title">Your account</h3><dl className="admin-detail-grid"><div><dt className="text-xs font-medium text-[#5B6670]">Name</dt><dd className="mt-1 text-[#1F3A52]">{auth?.currentUser?.displayName || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Email</dt><dd className="mt-1 break-all text-[#1F3A52]">{auth?.currentUser?.email || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Role</dt><dd className="mt-1 text-[#1F3A52]">{isCheckingUserAccess ? "Checking…" : accountRole === "superadmin" ? "Superadmin" : accountRole === "staff" ? "Staff" : "—"}</dd></div></dl></section>
-          <section aria-labelledby="settings-team-heading" className="admin-settings-section"><h3 id="settings-team-heading" className="admin-section-title">Team</h3><p className="mt-1 text-xs text-[#5B6670]">Only authorized admins can add team members.</p>
-            {isCheckingUserAccess ? <p role="status" className="admin-state-message">Checking permissions…</p> : canManageUsers ? <button type="button" onClick={() => { setAdminUserError(""); setAdminUserMessage(""); setIsAddUserOpen((open) => !open); }} aria-expanded={isAddUserOpen} className="admin-primary-button mt-3 flex items-center gap-2"><UserPlus className="h-3.5 w-3.5" />{isAddUserOpen ? "Close Add User" : "Add User"}</button> : <p role="status" className="admin-note mt-3">You don't have permission to manage users.</p>}{canManageUsers && <div className="mt-4">{isLoadingTeam ? <p role="status" className="admin-state-message">Loading team…</p> : teamError ? <p role="alert" className="admin-state-message">{teamError}</p> : adminTeam.length === 0 ? <p className="admin-state-message">No team members found.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>{paginateRows(adminTeam, teamPage, pageSize).map((member) => <tr key={member.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={member.displayName}>{member.displayName}</span></td><td><span className="admin-cell-truncate" title={member.email}>{member.email}</span></td><td>{member.role === "superadmin" ? "Superadmin" : "Staff"}</td></tr>)}</tbody></table></div></>}</div>}
+          <div className="flex justify-end"><button type="button" onClick={returnFromSettings} className="admin-quiet-button flex items-center gap-2"><ArrowLeft className="h-3.5 w-3.5" />Back to {previousViewRef.current === "donations" ? "General Donations" : previousViewRef.current === "inquiries" ? "Sponsor Enquiries" : previousViewRef.current === "reports" ? "Reports" : previousViewRef.current === "sponsors" ? "Sponsors" : "Registrations"}</button></div>
+          <section aria-labelledby="settings-account-heading" className="admin-settings-section"><h3 id="settings-account-heading" className="admin-section-title">Manage account</h3><dl className="admin-detail-grid"><div><dt className="text-xs font-medium text-[#5B6670]">Name</dt><dd className="mt-1 text-[#1F3A52]">{auth?.currentUser?.displayName || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Email</dt><dd className="mt-1 break-all text-[#1F3A52]">{auth?.currentUser?.email || "—"}</dd></div><div><dt className="text-xs font-medium text-[#5B6670]">Role</dt><dd className="mt-1 text-[#1F3A52]">{isCheckingUserAccess ? "Checking…" : accountRole === "superadmin" ? "Superadmin" : accountRole === "staff" ? "Staff" : "—"}</dd></div></dl>
+            {!isChangePasswordOpen && <button type="button" onClick={() => { resetChangePasswordForm(); setPasswordMessage(""); setIsChangePasswordOpen(true); }} className="admin-primary-button mt-4">Change password</button>}
+            {passwordMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{passwordMessage}</p>}
+            {isChangePasswordOpen && <form onSubmit={(event) => void handleChangePassword(event)} className="admin-form mt-4 grid grid-cols-1 items-end gap-3 md:grid-cols-4" aria-labelledby="change-password-heading">
+              <h4 id="change-password-heading" className="sr-only">Change password</h4>
+              <label>Current password<input required type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+              <label>New password<input required type="password" minLength={8} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+              <label>Confirm new password<input required type="password" minLength={8} autoComplete="new-password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} /></label>
+              <div className="flex gap-2"><button type="submit" disabled={isChangingPassword} className="admin-primary-button flex flex-1 items-center justify-center gap-2 disabled:opacity-60">{isChangingPassword ? "Saving…" : "Save password"}</button><button type="button" onClick={() => { resetChangePasswordForm(); setIsChangePasswordOpen(false); }} className="admin-quiet-button">Cancel</button></div>
+            </form>}
+            {isChangePasswordOpen && passwordError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{passwordError}</p>}
           </section>
-        </section>}
-        {activeView === "settings" && isAddUserOpen && canManageUsers && <section aria-labelledby="add-admin-user-heading" className="admin-form admin-settings-section mt-5"><div className="mb-4 flex items-start justify-between gap-4"><div><h2 id="add-admin-user-heading" className="admin-section-title">Add an admin user</h2><p className="mt-1 text-xs text-[#5B6670]">They’ll receive an email to set their password. New accounts can access the admin dashboard.</p></div><button type="button" onClick={() => setIsAddUserOpen(false)} aria-label="Close Add User form" className="admin-icon-button"><X className="h-4 w-4" /></button></div>
-          <form onSubmit={(event) => void handleCreateAdminUser(event)} className="grid grid-cols-1 items-end gap-3 md:grid-cols-4"><label>Name<input required minLength={2} maxLength={120} autoComplete="name" value={newAdminName} onChange={(event) => setNewAdminName(event.target.value)} /></label><label>Email<input required type="email" maxLength={254} autoComplete="email" value={newAdminEmail} onChange={(event) => setNewAdminEmail(event.target.value)} /></label><label>Role<select value={newAdminRole} onChange={(event) => setNewAdminRole(event.target.value as "staff" | "superadmin")}><option value="staff">Staff</option>{canCreateSuperadmin && <option value="superadmin">Superadmin</option>}</select></label><button type="submit" disabled={isCreatingAdminUser} className="admin-primary-button flex items-center justify-center gap-2 disabled:opacity-60"><UserPlus className="h-3.5 w-3.5" />{isCreatingAdminUser ? "Adding user…" : "Create account"}</button></form>
-          {adminUserMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{adminUserMessage}</p>}{adminUserError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{adminUserError}</p>}{pendingSetupEmail && <button type="button" onClick={() => void handleResendSetupEmail()} disabled={isResendingSetupEmail} className="admin-secondary-button mt-3 disabled:opacity-60">{isResendingSetupEmail ? "Sending…" : "Resend password setup email"}</button>}
+          <section aria-labelledby="settings-team-heading" className="admin-settings-section"><h3 id="settings-team-heading" className="admin-section-title">Team</h3>
+            {isCheckingUserAccess ? <p role="status" className="admin-state-message">Checking permissions…</p> : canManageUsers ? <button ref={addUserToggleRef} type="button" onClick={() => { setAdminUserError(""); setAdminUserMessage(""); setIsAddUserOpen((open) => !open); }} aria-expanded={isAddUserOpen} aria-controls="add-admin-user-panel" className="admin-primary-button mt-3 flex items-center gap-2"><UserPlus className="h-3.5 w-3.5" />New user</button> : <p role="status" className="admin-note mt-3">You don't have permission to manage users.</p>}{canManageUsers && adminUserMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{adminUserMessage}</p>}
+            {isAddUserOpen && canManageUsers && <section id="add-admin-user-panel" aria-labelledby="add-admin-user-heading" className="admin-form admin-settings-section mt-4"><div className="mb-4 flex items-start justify-between gap-4"><div><h4 id="add-admin-user-heading" className="admin-section-title">Add an admin user</h4></div><button type="button" onClick={() => setIsAddUserOpen(false)} aria-label="Close the New user form" className="admin-icon-button"><X className="h-4 w-4" /></button></div>
+              <form onSubmit={(event) => void handleCreateAdminUser(event)} className="grid grid-cols-1 items-end gap-3 md:grid-cols-4"><label>Name<input required minLength={2} maxLength={120} autoComplete="name" value={newAdminName} onChange={(event) => setNewAdminName(event.target.value)} /></label><label>Email<input required type="email" maxLength={254} autoComplete="email" value={newAdminEmail} onChange={(event) => setNewAdminEmail(event.target.value)} /></label><label>Role<select value={newAdminRole} onChange={(event) => setNewAdminRole(event.target.value as "staff" | "superadmin")}><option value="staff">Staff</option>{canCreateSuperadmin && <option value="superadmin">Superadmin</option>}</select></label><button type="submit" disabled={isCreatingAdminUser} className="admin-primary-button flex items-center justify-center gap-2 disabled:opacity-60"><UserPlus className="h-3.5 w-3.5" />{isCreatingAdminUser ? "Adding user…" : "Create account"}</button></form>
+              {adminUserError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{adminUserError}</p>}{pendingSetupEmail && <button type="button" onClick={() => void handleResendSetupEmail()} disabled={isResendingSetupEmail} className="admin-secondary-button mt-3 disabled:opacity-60">{isResendingSetupEmail ? "Sending…" : "Resend password setup email"}</button>}
+            </section>}
+            {canManageUsers && <div className="mt-4">{isLoadingTeam ? <p role="status" className="admin-state-message">Loading team…</p> : teamError ? <p role="alert" className="admin-state-message">{teamError}</p> : adminTeam.length === 0 ? <p className="admin-state-message">No team members found.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{paginateRows(adminTeam, teamPage, pageSize).map((member) => <tr key={member.id}><td><span className="admin-cell-truncate font-medium text-[#1F3A52]" title={member.displayName}>{member.displayName}</span></td><td><span className="admin-cell-truncate" title={member.email}>{member.email}</span></td><td>{member.role === "superadmin" ? "Superadmin" : "Staff"}</td><td className="text-right">{canRemoveMember(member) ? <button type="button" onClick={() => { setRemoveError(""); setTeamMessage(""); setMemberToRemove(member); }} aria-label={`Remove ${member.displayName}`} className="admin-quiet-button inline-flex items-center gap-1.5"><UserMinus className="h-3.5 w-3.5" />Remove</button> : member.id === currentUid ? <span className="text-xs text-[#5B6670]">You</span> : null}</td></tr>)}</tbody></table></div></>}
+              {memberToRemove && <div role="group" aria-labelledby="remove-member-heading" className="admin-settings-section mt-4"><h4 id="remove-member-heading" className="text-sm font-semibold text-[#1F3A52]">Remove {memberToRemove.displayName}?</h4><p className="mt-1 text-xs text-[#5B6670]">{memberToRemove.email} will lose access to the dashboard right away and their sign-in will be deleted. Records they confirmed keep their history. You can add them again later.</p><div className="mt-3 flex gap-2"><button type="button" onClick={() => void handleRemoveMember()} disabled={isRemovingMember} className="admin-primary-button disabled:opacity-60" style={{background:"#a33c35",borderColor:"#a33c35"}}>{isRemovingMember ? "Removing…" : "Remove user"}</button><button type="button" onClick={() => { setMemberToRemove(null); setRemoveError(""); }} disabled={isRemovingMember} className="admin-quiet-button">Cancel</button></div>{removeError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{removeError}</p>}</div>}
+              {teamMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{teamMessage}</p>}</div>}
+          </section>
         </section>}
         {activeView === "settings" && canManageUsers && !isLoadingTeam && !teamError && adminTeam.length > 0 && <div className="admin-settings-section mt-4"><Pagination total={adminTeam.length} page={teamPage} pageSize={pageSize} onPageChange={setTeamPage} onPageSizeChange={setPageSize} /></div>}
         {activeView !== "settings" && signOutError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{signOutError}</p>}
