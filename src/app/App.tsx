@@ -9,7 +9,7 @@ import scholarshipPhoto from "@/imports/Scholarship.png";
 import alexPhoto from "@/imports/Alex.jpg";
 import jedidahPhoto from "@/imports/Jedidah.jpg";
 import jamesPhoto from "@/imports/James.jpg";
-import jamesWachiraPhoto from "@/imports/gallery/Jamesw.jpg";
+import wachiraWahomePhoto from "@/imports/gallery/Jamesw.jpg";
 import jamesGachugiPhoto from "@/imports/gallery/Jamesg.jpg";
 import wilsonKiriungiPhoto from "@/imports/gallery/Wilson.jpg";
 import newtonPhoto from "@/imports/Newton.jpg";
@@ -130,8 +130,8 @@ const pageSEO: Record<Page, { title: string; description: string }> = {
     description: "Celebrate the students, families, teachers, and schools recognized through Wahome Foundation’s annual Prize Giving Day.",
   },
   mentorship: {
-    title: "Youth Mentorship Programme | Wahome Foundation",
-    description: "See how Wahome Foundation prepares Kenyan professionals for remote careers through practical training, mentorship, and U.S. company placements.",
+    title: "Professional Mentorship Program | Wahome Foundation",
+    description: "The Wahome Foundation Professional Mentorship Program prepares Kenyan professionals for remote careers with U.S. employers through practical training, interview preparation, and placement support.",
   },
   event: {
     title: "Miles for Minds Run 2027 | Wahome Foundation",
@@ -478,7 +478,7 @@ const navLinks: { label: string; page: Page }[] = [
   { label: "Scholarship", page: "scholarship" },
   { label: "Wells of Hope", page: "wells" },
   { label: "Prize Giving", page: "prize" },
-  { label: "Mentorship", page: "mentorship" },
+  { label: "Professional Mentorship Program", page: "mentorship" },
   { label: "Miles for Minds Run", page: "event" },
 ];
 
@@ -626,13 +626,13 @@ const portfolioItems = [
   {
     id: "03",
     tag: "OUR PORTFOLIOS",
-    title: "Youth Mentorship Programme",
+    title: "Professional Mentorship Program",
     category: "REMOTE CAREERS & GUIDANCE",
     description:
       "Connecting promising students with professionals across Kenya and the diaspora for career guidance and global remote job placement.",
     image: mentorshipPhoto,
     page: "mentorship" as Page,
-    btnText: "DISCOVER MENTORSHIP",
+    btnText: "DISCOVER THE PROGRAM",
   },
 ];
 
@@ -1122,7 +1122,7 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
   const programmes = [
     { title: "Thomas D.K. Wahome Scholarship", category: "Education", description: "Opening the classroom door for bright students through tuition support, learning materials, and the encouragement to dream bigger.", image: image_fundeducation, page: "scholarship" as Page },
     { title: "Wells of Hope", category: "Clean water", description: "Bringing reliable water closer to home, so communities can build healthier, more resilient futures.", image: image_wells_of_hope, page: "wells" as Page },
-    { title: "Mentorship Programme", category: "Opportunity", description: "Connecting Kenyan talent with practical skills, professional guidance, and global career opportunities.", image: image_mentorship_1, page: "mentorship" as Page },
+    { title: "Professional Mentorship Program", category: "Opportunity", description: "Connecting Kenyan talent with practical skills, professional guidance, and global career opportunities.", image: image_mentorship_1, page: "mentorship" as Page },
   ];
   return (
     <div className="home-page">
@@ -1145,7 +1145,8 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
       <section className="impact-band">
         <div className="layout impact-section">
           <div className="impact-copy"><span className="eyebrow">Opportunity that lasts</span><h2>Our impact</h2><p>Since 2006, we have invested in people and the possibilities within their communities. From a first day at school to a reliable source of water, every step forward begins with working together.</p><button className="button button-green" onClick={() => onNav("about")}>Discover our story <ArrowRight size={17} /></button></div>
-          <div className="impact-numbers">{[{n:"500+",l:"students supported through scholarships"},{n:"20+",l:"community boreholes bringing clean water"},{n:"40+",l:"partner schools celebrating achievement"},{n:"Since 2006",l:"working alongside Kenyan communities"}].map(stat => <div key={stat.n}><strong>{stat.n}</strong><p>{stat.l}</p></div>)}</div>
+          {/* Figure-free by request. Each line names a programme that has its own page on this site; no counts, and no claim beyond what those pages already say. */}
+          <ul className="impact-pillars">{["Full scholarships that carry students through school","Boreholes bringing clean water to communities","Annual prize giving that celebrates achievement","Mentorship that opens doors to remote careers","Working alongside Kenyan communities since 2006"].map(pillar => <li key={pillar}>{pillar}</li>)}</ul>
         </div>
       </section>
 
@@ -1287,12 +1288,12 @@ function AboutPage({ onNav }: { onNav: (p: Page) => void }) {
                 ],
               },
               {
-                name: "James Wachira",
+                name: "Wachira Wahome",
                 role: "Vice Chairperson",
-                photo: jamesWachiraPhoto,
+                photo: wachiraWahomePhoto,
                 zoomClass: "scale-100 origin-[center_35%]",
                 bio: [
-                  "James Wachira is a seasoned finance professional with 26 years of experience in financial management, budgeting, reporting, cash-flow management, and financial controls. As Board Treasurer of Wahome Global Foundation, he provides financial oversight and supports sound governance, transparency, and responsible stewardship of the Foundation’s resources.",
+                  "Wachira Wahome is a seasoned finance professional with 26 years of experience in financial management, budgeting, reporting, cash-flow management, and financial controls. As Board Treasurer of Wahome Global Foundation, he provides financial oversight and supports sound governance, transparency, and responsible stewardship of the Foundation’s resources.",
                   "He is committed to ensuring the Foundation’s resources are effectively managed and aligned with its programmes and objectives, guided by integrity, accountability, transparency, teamwork, and financial discipline.",
                 ],
               },
@@ -2060,15 +2061,29 @@ function MentorshipPage({
       <section className="py-6 sm:py-8 px-6 bg-white">
         <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-16 items-center text-left">
           <div>
-            <SectionTag>Mentorship Programme</SectionTag>
+            <SectionTag>Professional Mentorship Program</SectionTag>
             <h1
-              className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-6"
+              className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-5"
               style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
             >
               Kenyan talent, working for the world
             </h1>
+
+            {/*
+              DRAFT COPY — awaiting client approval.
+              Written only from claims already made elsewhere on this page (readiness
+              training, interview preparation, matching with U.S.-based employers, no
+              relocation). No new facts and no figures have been introduced.
+              Replace wholesale with the Foundation's own wording when supplied.
+            */}
+            <p className="text-lg text-[#30465A] leading-relaxed mb-6">
+              The Professional Mentorship Program prepares skilled Kenyan professionals for remote
+              work with employers in the United States — pairing practical readiness training and
+              interview preparation with direct introductions to companies hiring remotely.
+            </p>
+
             <p className="text-[#5B6670] leading-relaxed mb-4">
-              Our programme connects skilled Kenyan professionals with employers in the United States,
+              The program connects skilled Kenyan professionals with employers in the United States,
               opening the door to meaningful remote work without requiring anyone to leave home.
             </p>
             <p className="text-[#5B6670] leading-relaxed mb-6">

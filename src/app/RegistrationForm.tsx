@@ -268,7 +268,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Registration package *</label>
+            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Race registration type *</label>
             <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
               <option value="Regular">Regular — KES 500 (entry ticket)</option>
               <option value="VIP">VIP — KES 1,000 (ticket, medal, VIP tent access)</option>
