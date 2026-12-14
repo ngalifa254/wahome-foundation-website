@@ -93,6 +93,7 @@ type Page =
   | "home"
   | "about"
   | "scholarship"
+  | "successStory"
   | "wells"
   | "prize"
   | "mentorship"
@@ -102,6 +103,7 @@ const pagePaths: Record<Page, string> = {
   home: "/",
   about: "/about",
   scholarship: "/thomas-dk-wahome-scholarship",
+  successStory: "/the-success-story",
   wells: "/wells-of-hope",
   prize: "/prize-giving",
   mentorship: "/mentorship",
@@ -120,6 +122,12 @@ const pageSEO: Record<Page, { title: string; description: string }> = {
   scholarship: {
     title: "Thomas D.K. Wahome Scholarship | Wahome Foundation",
     description: "Learn how the Thomas D.K. Wahome Scholarship helps academically gifted students continue their education with tuition and ongoing support.",
+  },
+  // PLACEHOLDER SEO — revisit once Rita's story is supplied, so the description
+  // reflects what the page actually says rather than a generic framing.
+  successStory: {
+    title: "The Success Story | Wahome Foundation",
+    description: "Meet Rita, a past beneficiary of the Thomas D.K. Wahome Scholarship, and read where her education has taken her.",
   },
   wells: {
     title: "Wells of Hope | Clean Water in Kenya | Wahome Foundation",
@@ -475,7 +483,8 @@ interface NavbarProps {
 const navLinks: { label: string; page: Page }[] = [
   { label: "Home", page: "home" },
   { label: "About Us", page: "about" },
-  { label: "Scholarship", page: "scholarship" },
+  { label: "Thomas D.K Wahome Scholarship", page: "scholarship" },
+  { label: "The Success Story", page: "successStory" },
   { label: "Wells of Hope", page: "wells" },
   { label: "Prize Giving", page: "prize" },
   { label: "Professional Mentorship Program", page: "mentorship" },
@@ -489,7 +498,9 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
   const [programmesOpen, setProgrammesOpen] = useState(false);
   const [scholarsOpen, setScholarsOpen] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
-  const programmes = navLinks.filter(link => !["home", "about", "scholarship", "prize", "event"].includes(link.page));
+  // navLinks also drives the mobile list, so anything with its own top-level nav slot
+  // (or its own dropdown entry) must be excluded here or it lands under "Our programmes".
+  const programmes = navLinks.filter(link => !["home", "about", "scholarship", "successStory", "prize", "event"].includes(link.page));
   const programmeActive = programmes.some(link => link.page === current);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -513,19 +524,6 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
     setOpen(false); setProgrammesOpen(false); setScholarsOpen(false); setEventsOpen(false);
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
-  const goToSection = (page: Page, id: string) => {
-    go(page);
-    let attempts = 0;
-    const scrollToTarget = () => {
-      const target = document.getElementById(id);
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-        return;
-      }
-      if (attempts++ < 12) window.setTimeout(scrollToTarget, 50);
-    };
-    window.setTimeout(scrollToTarget, 80);
-  };
   return (
     <header ref={headerRef} className="site-header">
       <div className="header-inner">
@@ -539,8 +537,8 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setScholarsOpen(false); }}>
             <button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Scholarships</button>
-            <button className="nav-dropdown-toggle" aria-label="Show scholarship links" aria-expanded={scholarsOpen} data-active={current === "scholarship"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}><ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
-            {scholarsOpen && <div id="scholarship-menu" className="programme-dropdown"><button onClick={() => goToSection("scholarship", "meet-our-scholars")} aria-current={current === "scholarship" ? "page" : undefined}>Meet Our Scholars <ArrowRight size={15} /></button></div>}
+            <button className="nav-dropdown-toggle" aria-label="Show scholarship links" aria-expanded={scholarsOpen} data-active={current === "scholarship" || current === "successStory"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}><ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
+            {scholarsOpen && <div id="scholarship-menu" className="programme-dropdown"><button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Thomas D.K Wahome Scholarship <ArrowRight size={15} /></button><button onClick={() => go("successStory")} aria-current={current === "successStory" ? "page" : undefined}>The Success Story <ArrowRight size={15} /></button></div>}
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEventsOpen(false); }}>
             <button aria-expanded={eventsOpen} data-active={current === "prize" || current === "event"} aria-controls="events-menu" onClick={() => { setEventsOpen(!eventsOpen); setProgrammesOpen(false); setScholarsOpen(false); }}>Community & events <ChevronRight size={13} className={eventsOpen ? "chevron-open" : "chevron-down"} /></button>
@@ -1682,6 +1680,187 @@ function ScholarshipPage({
   );
 }
 
+// ─── THE SUCCESS STORY PAGE ──────────────────────────────────────────────────
+
+/*
+ * CONTENT AWAITING THE FOUNDATION — DO NOT FILL THESE IN BY HAND.
+ *
+ * Rita's name, headline, story, course, institution, year of graduation and any
+ * quote must be supplied by the Foundation verbatim, together with her consent
+ * to publish her photo and her words. Nothing here may be drafted, inferred or
+ * sourced from elsewhere.
+ *
+ * To publish: set the constants below and drop her photo in `src/imports/`
+ * (NOT `src/imports/gallery/` — that folder is swept into the Prize Giving
+ * slider by the glob further down this file).
+ */
+const RITA_PHOTO: string | null = null; // e.g. import ritaPhoto from "@/imports/rita-graduation.jpg";
+const RITA_FULL_NAME: string | null = null; // exactly as she wishes it published
+const RITA_HEADLINE: string | null = null; // the page's H1
+const RITA_INTRO: string | null = null; // one-sentence standfirst under the H1
+const RITA_STORY: string[] = []; // one array entry per paragraph, in her words
+const RITA_QUOTE: string | null = null; // optional pull quote
+
+/** Visible marker so unfilled content can never ship unnoticed. */
+function ContentPlaceholder({ label }: { label: string }) {
+  return (
+    <p
+      className="rounded-xl border-2 border-dashed border-[#C9B07A] bg-[#FDF8EC] px-4 py-3 text-sm font-semibold text-[#7A5E1E]"
+      role="note"
+    >
+      Placeholder — awaiting content from the Foundation: {label}
+    </p>
+  );
+}
+
+function SuccessStoryPage({
+  onNav,
+  onOpenDonate,
+}: {
+  onNav: (p: Page) => void;
+  onOpenDonate: (amount?: number) => void;
+}) {
+  const subjectName = RITA_FULL_NAME ?? "Rita";
+
+  return (
+    <div className="pt-28 md:pt-32 min-h-screen bg-white">
+      {/* 1. Hero */}
+      <section className="py-6 sm:py-8 px-6 bg-white">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-10 lg:gap-16 items-center text-left">
+          <div>
+            <SectionTag>Success Story</SectionTag>
+
+            {RITA_HEADLINE ? (
+              <h1
+                className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-5"
+                style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+              >
+                {RITA_HEADLINE}
+              </h1>
+            ) : (
+              <>
+                <h1
+                  className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-4"
+                  style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+                >
+                  The Success Story
+                </h1>
+                <div className="mb-5">
+                  <ContentPlaceholder label="page headline" />
+                </div>
+              </>
+            )}
+
+            {RITA_INTRO ? (
+              <p className="text-lg text-[#30465A] leading-relaxed mb-5">{RITA_INTRO}</p>
+            ) : (
+              <div className="mb-5">
+                <ContentPlaceholder label="one-sentence introduction" />
+              </div>
+            )}
+
+            {/* The only factual claim on this page that is already established. */}
+            <p className="text-[#5B6670] leading-relaxed">
+              {subjectName} is a past beneficiary of the Thomas D.K. Wahome Scholarship.
+            </p>
+          </div>
+
+          <div className="relative mx-auto aspect-[3/4] w-full max-w-sm overflow-hidden rounded-2xl shadow-md lg:mx-0 lg:max-w-none">
+            {RITA_PHOTO ? (
+              <img
+                src={RITA_PHOTO}
+                alt={`${subjectName} at her graduation`}
+                className="h-full w-full object-cover object-center"
+              />
+            ) : (
+              <div
+                role="img"
+                aria-label={`Placeholder for ${subjectName}'s graduation photograph`}
+                className="flex h-full w-full items-center justify-center border-2 border-dashed border-[#C9B07A] bg-[#FDF8EC] p-6 text-center text-sm font-semibold text-[#7A5E1E]"
+              >
+                Placeholder — graduation photograph to be supplied
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Her story, in her words */}
+      <section className="py-20 px-6 bg-[#F1F4F7]">
+        <div className="max-w-3xl mx-auto">
+          <div className="text-center mb-10">
+            <SectionTag>Her Story</SectionTag>
+            <h2
+              className="font-serif text-3xl font-bold text-[#1F3A52]"
+              style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+            >
+              From scholarship to graduation
+            </h2>
+          </div>
+
+          {RITA_STORY.length > 0 ? (
+            <div className="space-y-5 text-[#30465A] leading-relaxed">
+              {RITA_STORY.map((paragraph) => (
+                <p key={paragraph}>{paragraph}</p>
+              ))}
+            </div>
+          ) : (
+            <ContentPlaceholder label="Rita's story, supplied verbatim by the Foundation" />
+          )}
+        </div>
+      </section>
+
+      {/* 3. Pull quote — only rendered if one has been supplied */}
+      {RITA_QUOTE && (
+        <section className="py-16 px-6 bg-white">
+          <div className="max-w-3xl mx-auto bg-[#1F3A52] text-white p-8 md:p-10 rounded-2xl space-y-4">
+            <Quote className="w-8 h-8 text-[#2C6E9E]" aria-hidden="true" />
+            <blockquote className="text-lg leading-relaxed text-[#C3CBD1]">
+              “{RITA_QUOTE}”
+            </blockquote>
+            <div className="border-t border-[#1E3F58] pt-3">
+              <p className="font-bold text-white text-sm">{subjectName}</p>
+              <p className="text-xs text-[#2C6E9E]">
+                Thomas D.K. Wahome Scholarship beneficiary
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 4. Where next */}
+      <section className="py-20 px-6 bg-white border-t border-[#F1F4F7]">
+        <div className="max-w-3xl mx-auto text-center">
+          <h2
+            className="font-serif text-2xl sm:text-3xl font-bold text-[#1F3A52] mb-4"
+            style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+          >
+            Open the same door for another student
+          </h2>
+          <p className="text-[#5B6670] leading-relaxed mb-8">
+            The Thomas D.K. Wahome Scholarship covers tuition, learning materials and examination
+            fees for academically gifted students from low-income households.
+          </p>
+          <div className="flex flex-wrap justify-center gap-4">
+            <button
+              onClick={() => onNav("scholarship")}
+              className="px-6 py-3 rounded-xl border border-[#2C6E9E] text-[#1F3A52] font-semibold text-sm hover:bg-[#F1F4F7] transition-colors"
+            >
+              About the scholarship
+            </button>
+            <button
+              onClick={() => onOpenDonate()}
+              className="px-6 py-3 rounded-xl bg-[#16324A] text-white font-semibold text-sm hover:bg-[#1A3A52] transition-colors"
+            >
+              Make a change
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 // ─── PRIZE GIVING PAGE ────────────────────────────────────────────────────────
 
 // 1. Dynamic glob import for Vite
@@ -2286,6 +2465,9 @@ export default function App() {
     about: <AboutPage onNav={navigate} />,
     scholarship: (
       <ScholarshipPage onNav={navigate} onOpenDonate={openDonate} />
+    ),
+    successStory: (
+      <SuccessStoryPage onNav={navigate} onOpenDonate={openDonate} />
     ),
     wells: <WellsPage onNav={navigate} onOpenDonate={openDonate} />,
     prize: <PrizePage onNav={navigate} onOpenDonate={openDonate} />,
