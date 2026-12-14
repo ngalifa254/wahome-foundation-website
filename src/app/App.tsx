@@ -1415,7 +1415,7 @@ function AboutPage({ onNav }: { onNav: (p: Page) => void }) {
                 >
                   {partners.map((partner) => (
                     <div key={partner.name} role={copy === 0 ? "listitem" : undefined} className="flex shrink-0 items-center justify-center p-2">
-                      <img src={partner.src} alt={copy === 0 ? partner.name : ""} className="h-15 sm:h-18 w-auto max-w-[210px] object-contain opacity-100" />
+                      <img src={partner.src} alt={copy === 0 ? partner.name : ""} loading="lazy" className="h-15 sm:h-18 w-auto max-w-[210px] object-contain opacity-100" />
                     </div>
                   ))}
                 </div>
@@ -1937,7 +1937,7 @@ function SliderSpectra() {
         onMouseLeave={() => setIsAutoPlaying(true)}
       >
         {/* Compact 3D Coverflow Stage */}
-        <div className="relative w-full max-w-5xl h-[300px] sm:h-[340px] flex items-center justify-center perspective-[1000px]">
+        <div className="relative w-full max-w-5xl h-[300px] sm:h-[340px] flex items-center justify-center perspective-[1000px] overflow-x-clip lg:overflow-x-visible">
           {images.map((src, idx) => {
             let offset = idx - active;
 
