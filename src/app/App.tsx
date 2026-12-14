@@ -1212,9 +1212,9 @@ function AboutPage({ onNav }: { onNav: (p: Page) => void }) {
               resources where they matter most.
             </p>
             <p className="text-[#5B6670] leading-relaxed mb-4">
-              Over nearly two decades, we have supported over 500 students through full scholarships,
-              drilled and commissioned more than 20 community boreholes, and staged annual prize-giving
-              ceremonies that celebrate excellence and inspire hundreds more.
+              Over nearly two decades, we have supported students through full scholarships, drilled
+              and commissioned community boreholes, and staged annual prize-giving ceremonies that
+              celebrate excellence and inspire many more.
             </p>
             <p className="text-[#5B6670] leading-relaxed">
               Every programme traces back to the legacy of Thomas D.K. Wahome — educator, community
@@ -1454,29 +1454,11 @@ function WellsPage({
               Every hour spent on that journey is an hour not spent in class. Clean water close to home
               means girls stay in school, mothers are healthier, and entire communities flourish.
             </p>
-            <p className="text-[#5B6670] leading-relaxed mb-6">
-              Since 2008, Wells of Hope has drilled and commissioned over 20 boreholes serving thousands of
-              people. Each well is community-managed with a local oversight committee trained by our team
-              to ensure long-term sustainability.
+            <p className="text-[#5B6670] leading-relaxed">
+              Wells of Hope drills and commissions community boreholes, bringing clean water within reach
+              of the people who need it. Each well is community-managed with a local oversight committee
+              trained by our team to ensure long-term sustainability.
             </p>
-            <div className="grid grid-cols-2 gap-4">
-              {[
-                { n: "5+", l: "Wells Completed" },
-                { n: "1,000+", l: "People with Clean Water" },
-                { n: "3 hrs", l: "Daily Walk Time Saved" },
-                { n: "100%", l: "Community Managed" },
-              ].map(({ n, l }) => (
-                <div key={l} className="bg-[#F1F4F7] rounded-xl p-4">
-                  <div
-                    className="text-2xl font-bold text-[#2C6E9E]"
-                    style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-                  >
-                    {n}
-                  </div>
-                  <div className="text-xs text-[#5B6670] mt-1">{l}</div>
-                </div>
-              ))}
-            </div>
           </div>
           <div className="rounded-3xl overflow-hidden bg-[#D7E0E8] aspect-[4/3]">
             <img
@@ -2101,29 +2083,11 @@ function PrizePage({
               leaders for our flagship Prize Giving Day, a vibrant ceremony that honours top academic
               performers across our partner schools.
             </p>
-            <p className="text-[#5B6670] leading-relaxed mb-6">
+            <p className="text-[#5B6670] leading-relaxed">
               More than an award ceremony, it is a community statement: that academic effort is valued,
               that hard work is recognized, and that excellence is possible regardless of a student&apos;s
               background.
             </p>
-
-            <div className="grid grid-cols-3 gap-4 pt-2">
-              {[
-                { n: "19+", l: "Annual Ceremonies" },
-                { n: "300+", l: "Scholars Recognized" },
-                { n: "40+", l: "Partner Schools" },
-              ].map(({ n, l }) => (
-                <div key={l} className="bg-[#F1F4F7] rounded-xl p-4 text-center">
-                  <div
-                    className="text-2xl font-bold text-[#2C6E9E]"
-                    style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-                  >
-                    {n}
-                  </div>
-                  <div className="text-xs text-[#5B6670] mt-1">{l}</div>
-                </div>
-              ))}
-            </div>
           </div>
 
           <div className="relative rounded-3xl overflow-hidden shadow-lg bg-[#D7E0E8] aspect-[4/3]">
