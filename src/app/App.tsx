@@ -9,9 +9,9 @@ import scholarshipPhoto from "@/imports/Scholarship.png";
 import alexPhoto from "@/imports/Alex.jpg";
 import jedidahPhoto from "@/imports/Jedidah.jpg";
 import jamesPhoto from "@/imports/James.jpg";
-import wachiraWahomePhoto from "@/imports/gallery/Jamesw.jpg";
-import jamesGachugiPhoto from "@/imports/gallery/Jamesg.jpg";
-import wilsonKiriungiPhoto from "@/imports/gallery/Wilson.jpg";
+import wachiraWahomePhoto from "@/imports/Jamesw.jpg";
+import jamesGachugiPhoto from "@/imports/Jamesg.jpg";
+import wilsonKiriungiPhoto from "@/imports/Wilson.jpg";
 import newtonPhoto from "@/imports/Newton.jpg";
 import samuelPhoto from "@/imports/Samuel.jpg";
 import thomasPhoto from "@/imports/thomas.jpg";
@@ -19,6 +19,7 @@ import wellsPhoto from "@/imports/wells.jpg";
 import mentorshipPhoto from "@/imports/mentorship.jpg";
 import dkPhoto from "@/imports/dk1.jpg";
 import cynthiaPhoto from "@/imports/cynthia.jpeg";
+import ritaGraduationPhoto from "@/imports/Rita1.jpg";
 import amandaPhoto from "@/imports/Amanda.jpg";
 import georgePhoto from "@/imports/george.jpg";
 import issacKagunyaPhoto from "@/imports/Isaac.jpg";
@@ -40,7 +41,8 @@ import logoLioness from "@/imports/lioness.png"; // Fixed lowercase l
 import logoPrestigeAFC from "@/imports/prestigeafc.PNG";
 import logoSneakerama from "@/imports/sneakerama.PNG";
 import logoTufahaResort from "@/imports/tufaharesort.PNG";
-import logoKenyaRedCross from "@/imports/kenya-red-cross.svg";
+import logoKenyaRedCross from "@/imports/redcross.png";
+import logoChandarana from "@/imports/chandarana.png";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { httpsCallable } from "firebase/functions";
@@ -127,7 +129,7 @@ const pageSEO: Record<Page, { title: string; description: string }> = {
   // reflects what the page actually says rather than a generic framing.
   successStory: {
     title: "The Success Story | Wahome Foundation",
-    description: "Meet Rita, a past beneficiary of the Thomas D.K. Wahome Scholarship, and read where her education has taken her.",
+    description: "Rita Wanjira, a past beneficiary of the Thomas D.K. Wahome Scholarship, is today a qualified nurse. Read her story.",
   },
   wells: {
     title: "Wells of Hope | Clean Water in Kenya | Wahome Foundation",
@@ -536,8 +538,7 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
             {programmesOpen && <div id="programme-menu" className="programme-dropdown">{programmes.map(link => <button key={link.page} onClick={() => go(link.page)} aria-current={current === link.page ? "page" : undefined}>{link.label}<ArrowRight size={15} /></button>)}</div>}
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setScholarsOpen(false); }}>
-            <button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Scholarships</button>
-            <button className="nav-dropdown-toggle" aria-label="Show scholarship links" aria-expanded={scholarsOpen} data-active={current === "scholarship" || current === "successStory"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}><ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
+            <button aria-expanded={scholarsOpen} data-active={current === "scholarship" || current === "successStory"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}>Scholarships <ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
             {scholarsOpen && <div id="scholarship-menu" className="programme-dropdown"><button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Thomas D.K Wahome Scholarship <ArrowRight size={15} /></button><button onClick={() => go("successStory")} aria-current={current === "successStory" ? "page" : undefined}>The Success Story <ArrowRight size={15} /></button></div>}
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEventsOpen(false); }}>
@@ -1140,14 +1141,6 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
 
       <section className="partner-section partner-section-under-hero" aria-label="Our partners"><div className="layout"><h2>Our Trusted Partners</h2><div className="partner-logos">{[{name:"Autism Allies",src:logoAutismAllies},{name:"Coffee Bench",src:logoCoffeeBench},{name:"Laikipia Heights",src:logoLaikipiaHeights},{name:"Luxo",src:logoLuxo},{name:"Tufaha Resort",src:logoTufahaResort}].map(partner => <div key={partner.name}><img src={partner.src} alt={partner.name} loading="lazy" /></div>)}</div><button className="text-link" onClick={onPartnersClick}>Meet our community of partners <ArrowRight size={17} /></button></div></section>
 
-      <section className="impact-band">
-        <div className="layout impact-section">
-          <div className="impact-copy"><span className="eyebrow">Opportunity that lasts</span><h2>Our impact</h2><p>Since 2006, we have invested in people and the possibilities within their communities. From a first day at school to a reliable source of water, every step forward begins with working together.</p><button className="button button-green" onClick={() => onNav("about")}>Discover our story <ArrowRight size={17} /></button></div>
-          {/* Figure-free by request. Each line names a programme that has its own page on this site; no counts, and no claim beyond what those pages already say. */}
-          <ul className="impact-pillars">{["Full scholarships that carry students through school","Boreholes bringing clean water to communities","Annual prize giving that celebrates achievement","Mentorship that opens doors to remote careers","Working alongside Kenyan communities since 2006"].map(pillar => <li key={pillar}>{pillar}</li>)}</ul>
-        </div>
-      </section>
-
       <section className="run-promo-section" aria-labelledby="run-promo-section-title">
         <div className="layout">
           <h2 className="run-promo-section-title" id="run-promo-section-title">Miles for Minds</h2>
@@ -1184,6 +1177,7 @@ function AboutPage({ onNav }: { onNav: (p: Page) => void }) {
   const partners = [
     { name: "Kenya Red Cross", src: logoKenyaRedCross },
     { name: "Autism Allies", src: logoAutismAllies },
+    { name: "Chandarana Foodplus", src: logoChandarana },
     { name: "Coffee Bench", src: logoCoffeeBench },
     { name: "Laikipia Heights", src: logoLaikipiaHeights },
     { name: "Luxo", src: logoLuxo },
@@ -1440,7 +1434,7 @@ function WellsPage({
   return (
     <div className="pt-28 md:pt-32 min-h-screen bg-white">
       <section className="py-6 sm:py-8 px-6 bg-white">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-16 items-center text-left">
+        <div className="max-w-6xl mx-auto grid lg:grid-cols-[1.1fr_0.9fr] gap-10 xl:gap-14 items-center text-left">
           <div>
             <SectionTag>Why Water</SectionTag>
             <h1
@@ -1449,22 +1443,30 @@ function WellsPage({
             >
               Water is the foundation of everything
             </h1>
-            <p className="text-[#5B6670] leading-relaxed mb-4">
-              In rural Kenya, children — particularly girls — spend hours each day walking to collect water.
-              Every hour spent on that journey is an hour not spent in class. Clean water close to home
-              means girls stay in school, mothers are healthier, and entire communities flourish.
-            </p>
-            <p className="text-[#5B6670] leading-relaxed">
-              Wells of Hope drills and commissions community boreholes, bringing clean water within reach
-              of the people who need it. Each well is community-managed with a local oversight committee
-              trained by our team to ensure long-term sustainability.
-            </p>
+            {/* Measure capped so lines stay near 65 characters rather than running the full column. */}
+            <div className="max-w-[34rem]">
+              <p className="text-[#5B6670] leading-relaxed mb-4">
+                In rural Kenya, children — particularly girls — spend hours each day walking to collect water.
+                Every hour spent on that journey is an hour not spent in class. Clean water close to home
+                means girls stay in school, mothers are healthier, and entire communities flourish.
+              </p>
+              <p className="text-[#5B6670] leading-relaxed">
+                Wells of Hope drills and commissions community boreholes, bringing clean water within reach
+                of the people who need it. Each well is community-managed with a local oversight committee
+                trained by our team to ensure long-term sustainability.
+              </p>
+            </div>
           </div>
-          <div className="rounded-3xl overflow-hidden bg-[#D7E0E8] aspect-[4/3]">
+          {/*
+            The source file is portrait (780x1040). A landscape frame cropped 44% of its
+            height, cutting off her head and feet, so the frame is near-portrait and
+            width-capped. Same treatment as the scholarship hero and the board rows.
+          */}
+          <div className="mx-auto w-full max-w-[20rem] overflow-hidden rounded-2xl shadow-md bg-[#D7E0E8] aspect-[4/5]">
             <img
               src={image_wells_of_hope}
               alt="Clean water well in Kenya"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-center"
             />
           </div>
         </div>
@@ -1665,23 +1667,34 @@ function ScholarshipPage({
 // ─── THE SUCCESS STORY PAGE ──────────────────────────────────────────────────
 
 /*
- * CONTENT AWAITING THE FOUNDATION — DO NOT FILL THESE IN BY HAND.
+ * DRAFT COPY — awaiting client approval.
  *
- * Rita's name, headline, story, course, institution, year of graduation and any
- * quote must be supplied by the Foundation verbatim, together with her consent
- * to publish her photo and her words. Nothing here may be drafted, inferred or
- * sourced from elsewhere.
+ * Only three facts about Rita Wanjira have been supplied: her name, that she is a
+ * past beneficiary of the Thomas D.K. Wahome Scholarship, and that she graduated as
+ * a nurse. Every sentence below is built from those three and nothing else, written
+ * in the Foundation's own third-person voice.
  *
- * To publish: set the constants below and drop her photo in `src/imports/`
- * (NOT `src/imports/gallery/` — that folder is swept into the Prize Giving
- * slider by the glob further down this file).
+ * DO NOT add her school or college, home area, family or financial circumstances,
+ * dates, hardships, ambitions or feelings, and do not put words in her mouth. None
+ * of that has been supplied, and she is a real, named person.
+ *
+ * The "Her Story" section was removed at the client's request, so there is no prose
+ * body on this page: the hero carries the whole account. If it is reinstated, write it
+ * from supplied facts only, under the same limits as above.
+ *
+ * RITA_QUOTE stays null until Rita gives the Foundation a quote in her own words.
+ * The pull-quote section does not render while it is null.
+ *
+ * Rita2.jpg is still in `src/imports/` but is no longer referenced, so it is not
+ * bundled. Her photographs must stay out of `src/imports/gallery/`, which is swept
+ * into the Prize Giving slider by the glob further down this file.
  */
-const RITA_PHOTO: string | null = null; // e.g. import ritaPhoto from "@/imports/rita-graduation.jpg";
-const RITA_FULL_NAME: string | null = null; // exactly as she wishes it published
-const RITA_HEADLINE: string | null = null; // the page's H1
-const RITA_INTRO: string | null = null; // one-sentence standfirst under the H1
-const RITA_STORY: string[] = []; // one array entry per paragraph, in her words
-const RITA_QUOTE: string | null = null; // optional pull quote
+const RITA_PHOTO: string | null = ritaGraduationPhoto;
+const RITA_FULL_NAME: string | null = "Rita Wanjira";
+const RITA_HEADLINE: string | null = "Rita Wanjira: from scholarship to graduate nurse";
+const RITA_INTRO: string | null =
+  "Rita Wanjira is a past beneficiary of the Thomas D.K. Wahome Scholarship, and today she is a qualified nurse.";
+const RITA_QUOTE: string | null = null; // awaiting a quote from Rita, in her own words
 
 /** Visible marker so unfilled content can never ship unnoticed. */
 function ContentPlaceholder({ label }: { label: string }) {
@@ -1741,17 +1754,23 @@ function SuccessStoryPage({
               </div>
             )}
 
-            {/* The only factual claim on this page that is already established. */}
             <p className="text-[#5B6670] leading-relaxed">
-              {subjectName} is a past beneficiary of the Thomas D.K. Wahome Scholarship.
+              The scholarship removed the cost of her education. The qualification she earned is
+              hers for life.
             </p>
           </div>
 
-          <div className="relative mx-auto aspect-[3/4] w-full max-w-sm overflow-hidden rounded-2xl shadow-md lg:mx-0 lg:max-w-none">
+          {/*
+            Frame ratio 7/10 (0.700) matches the file's natural 1000x1430 (0.699), so
+            nothing is cropped. Above the fold — deliberately not lazy-loaded.
+          */}
+          <div className="relative mx-auto aspect-[7/10] w-full max-w-[20rem] overflow-hidden rounded-2xl shadow-md">
             {RITA_PHOTO ? (
               <img
                 src={RITA_PHOTO}
-                alt={`${subjectName} at her graduation`}
+                alt={`${subjectName} in cap and gown at her nursing graduation, wearing a stethoscope`}
+                loading="eager"
+                decoding="async"
                 className="h-full w-full object-cover object-center"
               />
             ) : (
@@ -1767,32 +1786,8 @@ function SuccessStoryPage({
         </div>
       </section>
 
-      {/* 2. Her story, in her words */}
-      <section className="py-20 px-6 bg-[#F1F4F7]">
-        <div className="max-w-3xl mx-auto">
-          <div className="text-center mb-10">
-            <SectionTag>Her Story</SectionTag>
-            <h2
-              className="font-serif text-3xl font-bold text-[#1F3A52]"
-              style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-            >
-              From scholarship to graduation
-            </h2>
-          </div>
 
-          {RITA_STORY.length > 0 ? (
-            <div className="space-y-5 text-[#30465A] leading-relaxed">
-              {RITA_STORY.map((paragraph) => (
-                <p key={paragraph}>{paragraph}</p>
-              ))}
-            </div>
-          ) : (
-            <ContentPlaceholder label="Rita's story, supplied verbatim by the Foundation" />
-          )}
-        </div>
-      </section>
-
-      {/* 3. Pull quote — only rendered if one has been supplied */}
+      {/* 2. Pull quote — only rendered if one has been supplied */}
       {RITA_QUOTE && (
         <section className="py-16 px-6 bg-white">
           <div className="max-w-3xl mx-auto bg-[#1F3A52] text-white p-8 md:p-10 rounded-2xl space-y-4">
@@ -1810,7 +1805,7 @@ function SuccessStoryPage({
         </section>
       )}
 
-      {/* 4. Where next */}
+      {/* 3. Where next */}
       <section className="py-20 px-6 bg-white border-t border-[#F1F4F7]">
         <div className="max-w-3xl mx-auto text-center">
           <h2
@@ -1851,7 +1846,28 @@ const galleryImageModules = import.meta.glob<{ default: string }>(
   { eager: true }
 );
 
-const dynamicImages = Object.values(galleryImageModules).map((mod) => mod.default);
+/*
+ * Portraits of people — trustees, scholars and protégés — must never appear in the
+ * Prize Giving slideshow. Their files live outside `src/imports/gallery/`, and this
+ * filter is the second line of defence: the glob above sweeps the whole folder, so a
+ * portrait dropped in there by mistake would otherwise be published in the gallery.
+ * Add any new person photo to this set.
+ */
+const peoplePhotos = new Set<string>([
+  // Board of Trustees
+  wilsonKiriungiPhoto, wachiraWahomePhoto, jamesGachugiPhoto, amandaPhoto, issacKagunyaPhoto,
+  thomasPhoto, dkPhoto,
+  // Scholars
+  alexPhoto, jedidahPhoto, jamesPhoto, newtonPhoto, samuelPhoto,
+  // Mentorship protégés
+  cynthiaPhoto, georgePhoto,
+  // Success story
+  ritaGraduationPhoto,
+]);
+
+const dynamicImages = Object.values(galleryImageModules)
+  .map((mod) => mod.default)
+  .filter((src) => !peoplePhotos.has(src));
 
 // 2. Fallback static imports matching files in your src/imports/gallery folder
 import img_0011 from "../imports/gallery/DSC_0011.jpg";
@@ -2069,7 +2085,7 @@ function PrizePage({
   return (
     <div className="pt-28 md:pt-32 min-h-screen bg-white">
       <section className="py-6 sm:py-8 px-6 bg-white">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-16 items-center text-left">
+        <div className="max-w-6xl mx-auto grid lg:grid-cols-[1.05fr_0.95fr] gap-10 xl:gap-12 items-center text-left">
           <div>
             <SectionTag>Annual Celebration</SectionTag>
             <h1
@@ -2078,19 +2094,23 @@ function PrizePage({
             >
               Excellence deserves to be seen
             </h1>
-            <p className="text-[#5B6670] leading-relaxed mb-4">
-              Every year, Wahome Foundation convenes hundreds of students, parents, teachers, and community
-              leaders for our flagship Prize Giving Day, a vibrant ceremony that honours top academic
-              performers across our partner schools.
-            </p>
-            <p className="text-[#5B6670] leading-relaxed">
-              More than an award ceremony, it is a community statement: that academic effort is valued,
-              that hard work is recognized, and that excellence is possible regardless of a student&apos;s
-              background.
-            </p>
+            {/* Measure capped so lines stay near 65 characters rather than running the full column. */}
+            <div className="max-w-[34rem]">
+              <p className="text-[#5B6670] leading-relaxed mb-4">
+                Every year, Wahome Foundation convenes hundreds of students, parents, teachers, and community
+                leaders for our flagship Prize Giving Day, a vibrant ceremony that honours top academic
+                performers across our partner schools.
+              </p>
+              <p className="text-[#5B6670] leading-relaxed">
+                More than an award ceremony, it is a community statement: that academic effort is valued,
+                that hard work is recognized, and that excellence is possible regardless of a student&apos;s
+                background.
+              </p>
+            </div>
           </div>
 
-          <div className="relative rounded-3xl overflow-hidden shadow-lg bg-[#D7E0E8] aspect-[4/3]">
+          {/* 3:2 is the file's own ratio (3600x2400), so nothing is cropped. */}
+          <div className="relative rounded-3xl overflow-hidden shadow-lg bg-[#D7E0E8] aspect-[3/2]">
             <img
               src={image_DSC_0332}
               alt="Prize giving ceremony cheer"
@@ -2192,6 +2212,58 @@ function PrizePage({
 
 // ─── MENTORSHIP PAGE ──────────────────────────────────────────────────────────
 
+
+/*
+ * Mentorship hero portraits.
+ *
+ * TO SWAP IN A SINGLE JOINT PHOTO LATER: import the new file and replace the two
+ * entries below with one. The grid collapses to a single full-width frame on its
+ * own — no other change is needed anywhere.
+ *
+ * These photos are above the fold, so <MentorshipHeroPortraits /> loads them
+ * eagerly. Do not add loading="lazy" here; it would delay the largest paint.
+ */
+const MENTORSHIP_HERO_PORTRAITS = [
+  {
+    photo: cynthiaPhoto,
+    caption: "Cynthia Wachira, Business Support Associate",
+    alt: "Cynthia Wachira, smiling in a navy blazer, photographed in an office",
+  },
+  {
+    photo: georgePhoto,
+    caption: "George Nganga, Remote IT Assistance",
+    alt: "George Nganga in a white collared shirt, photographed against a plain grey background",
+  },
+];
+
+function MentorshipHeroPortraits() {
+  const single = MENTORSHIP_HERO_PORTRAITS.length === 1;
+  return (
+    <ul
+      className={`m-0 grid list-none gap-3 p-0 sm:gap-4 ${single ? "grid-cols-1" : "grid-cols-2"}`}
+    >
+      {MENTORSHIP_HERO_PORTRAITS.map((person) => (
+        <li key={person.caption}>
+          <figure className="m-0">
+            <div className="aspect-[3/4] overflow-hidden rounded-3xl border-t-4 border-[#2C6E9E] bg-[#D7E0E8]">
+              <img
+                src={person.photo}
+                alt={person.alt}
+                loading="eager"
+                decoding="async"
+                className="h-full w-full object-cover object-top"
+              />
+            </div>
+            <figcaption className="mt-2 text-xs leading-snug text-[#5B6670] sm:text-sm">
+              {person.caption}
+            </figcaption>
+          </figure>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function MentorshipPage({
   onNav,
   onOpenDonate,
@@ -2254,13 +2326,7 @@ function MentorshipPage({
               ))}
             </div>
           </div>
-          <div className="rounded-3xl overflow-hidden bg-[#D7E0E8] aspect-[4/3]">
-            <img
-              src={image_mentorship_1}
-              alt="Mentor and student working together"
-              className="w-full h-full object-cover"
-            />
-          </div>
+          <MentorshipHeroPortraits />
         </div>
       </section>
 
