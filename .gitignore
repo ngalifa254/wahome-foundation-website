@@ -10,3 +10,6 @@ dist/
 
 # Local Claude Code permissions (not project config)
 .claude/settings.json
+
+# Firebase deploy cache
+.firebase/
