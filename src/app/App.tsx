@@ -174,6 +174,14 @@ const pageFromPathname = (pathname: string): Page => {
   return route?.[0] ?? "home";
 };
 
+const ADMIN_ROUTE = "/admin/registrations";
+
+// A bookmark or an external link may carry a trailing slash or different
+// capitalisation. Those still name the admin route, so normalise before
+// comparing: otherwise the dashboard URL quietly renders the public homepage.
+const isAdminPathname = (pathname: string): boolean =>
+  pathname.toLowerCase().replace(/\/+$/, "") === ADMIN_ROUTE;
+
 // ─── Shared primitives ────────────────────────────────────────────────────────
 
 function SectionTag({ children }: { children: React.ReactNode }) {
@@ -2399,7 +2407,7 @@ function MentorshipPage({
 
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(
-    () => window.location.pathname === "/admin/registrations"
+    () => isAdminPathname(window.location.pathname)
   );
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [page, setPage] = useState<Page>(() => pageFromPathname(window.location.pathname));
@@ -2410,7 +2418,7 @@ export default function App() {
   useEffect(() => {
     const syncRoute = () => {
       const pathname = window.location.pathname;
-      setIsAdminRoute(pathname === "/admin/registrations");
+      setIsAdminRoute(isAdminPathname(pathname));
       setPage(pageFromPathname(pathname));
     };
 
