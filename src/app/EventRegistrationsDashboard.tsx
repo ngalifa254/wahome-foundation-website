@@ -5,6 +5,7 @@ import { functions } from "../lib/firebase";
 import { auth } from "../lib/adminAuth";
 import AdminReportsPage from "./AdminReportsPage";
 import {Pagination, paginateRows, type AdminPageSize} from "./components/admin/Pagination";
+import PasswordInput from "./components/PasswordInput";
 import {SearchInput} from "./components/admin/SearchInput";
 import {SegmentedControl} from "./components/admin/SegmentedControl";
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from "./components/ui/dropdown-menu";
@@ -1113,9 +1114,9 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
             {passwordMessage && <p role="status" className="mt-3 text-sm text-[#287047]">{passwordMessage}</p>}
             {isChangePasswordOpen && <form onSubmit={(event) => void handleChangePassword(event)} className="admin-form mt-4 grid grid-cols-1 items-end gap-3 md:grid-cols-4" aria-labelledby="change-password-heading">
               <h4 id="change-password-heading" className="sr-only">Change password</h4>
-              <label>Current password<input required type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
-              <label>New password<input required type="password" minLength={8} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
-              <label>Confirm new password<input required type="password" minLength={8} autoComplete="new-password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} /></label>
+              <label>Current password<PasswordInput required autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+              <label>New password<PasswordInput required minLength={8} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+              <label>Confirm new password<PasswordInput required minLength={8} autoComplete="new-password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} /></label>
               <div className="flex gap-2"><button type="submit" disabled={isChangingPassword} className="admin-primary-button flex flex-1 items-center justify-center gap-2 disabled:opacity-60">{isChangingPassword ? "Saving…" : "Save password"}</button><button type="button" onClick={() => { resetChangePasswordForm(); setIsChangePasswordOpen(false); }} className="admin-quiet-button">Cancel</button></div>
             </form>}
             {isChangePasswordOpen && passwordError && <p role="alert" className="admin-state-message" style={{color:"#a33c35"}}>{passwordError}</p>}
