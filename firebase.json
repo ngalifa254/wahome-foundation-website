@@ -17,6 +17,15 @@
         ]
       },
       {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, max-age=0, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/",
         "headers": [
           {
@@ -31,6 +40,24 @@
           {
             "key": "Cache-Control",
             "value": "no-cache, max-age=0, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/robots.txt",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "max-age=3600"
+          }
+        ]
+      },
+      {
+        "source": "/sitemap.xml",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "max-age=3600"
           }
         ]
       },
@@ -89,6 +116,10 @@
       { "regex": "^/(?:page|post|post-archive|cause|service|team|testimonial|portfolio)-sitemap\\.xml$", "destination": "/sitemap.xml", "type": 301 }
     ],
     "rewrites": [
+      {
+        "source": "/assets/**",
+        "destination": "/__asset-not-found__"
+      },
       {
         "source": "**",
         "destination": "/index.html"
