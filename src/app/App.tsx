@@ -176,11 +176,18 @@ const pageFromPathname = (pathname: string): Page => {
 
 const ADMIN_ROUTE = "/admin/registrations";
 
-// A bookmark or an external link may carry a trailing slash or different
-// capitalisation. Those still name the admin route, so normalise before
-// comparing: otherwise the dashboard URL quietly renders the public homepage.
+// What people actually type or bookmark for the dashboard. A trailing slash
+// and capitalisation are normalised away before the lookup, so /Admin/ and
+// /admin/Registration land here too. Anything else, /adminx included, is left
+// to the public site routing exactly as before.
+const ADMIN_PATH_ALIASES = new Set([
+  "/admin",
+  "/admin/registration",
+  ADMIN_ROUTE,
+]);
+
 const isAdminPathname = (pathname: string): boolean =>
-  pathname.toLowerCase().replace(/\/+$/, "") === ADMIN_ROUTE;
+  ADMIN_PATH_ALIASES.has(pathname.toLowerCase().replace(/\/+$/, ""));
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
 
@@ -2451,6 +2458,18 @@ export default function App() {
     updateMeta('meta[name="twitter:title"]', title);
     updateMeta('meta[name="twitter:description"]', description);
   }, [page]);
+
+  // An alias such as /admin put the visitor on the dashboard but left the
+  // address bar on the path they typed, so a refresh or a shared link kept
+  // using it. Settle on the canonical path without adding a history entry;
+  // any query string or fragment is carried over rather than dropped. This
+  // only tidies the URL: the gate below still decides what is shown.
+  useEffect(() => {
+    if (!isAdminRoute) return;
+    if (window.location.pathname === ADMIN_ROUTE) return;
+    const { search, hash } = window.location;
+    window.history.replaceState(null, "", `${ADMIN_ROUTE}${search}${hash}`);
+  }, [isAdminRoute]);
 
   // 1. ADMIN AUTHENTICATION GUARD
   if (isAdminRoute) {
