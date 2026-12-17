@@ -9,7 +9,7 @@ import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
-import {sortAdminTeam, toAdminTeamRow, type AdminTeamRow} from "./adminTeam.js";
+import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
 import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
@@ -786,6 +786,33 @@ export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async 
   };
 });
 
+/**
+ * Loads each admin account's Firebase Auth email and name, in batches of 100.
+ * Firebase Auth is the source of truth for both: an admin record created
+ * outside the dashboard holds only a role, so without this the account has no
+ * email to show. A lookup failure never hides a team member, because the row
+ * falls back to whatever the Firestore document holds.
+ * @param {string[]} uids The admin document ids (Firebase Auth UIDs).
+ * @return {Promise<Map<string, AdminAuthDetails>>} Auth details by UID.
+ */
+async function getAdminAuthDetails(uids: string[]): Promise<Map<string, AdminAuthDetails>> {
+  const details = new Map<string, AdminAuthDetails>();
+  if (uids.length === 0) return details;
+  const auth = getAuth(app);
+  for (let start = 0; start < uids.length; start += 100) {
+    const identifiers = uids.slice(start, start + 100).map((uid) => ({uid}));
+    try {
+      const {users} = await auth.getUsers(identifiers);
+      for (const user of users) {
+        details.set(user.uid, {email: user.email, displayName: user.displayName});
+      }
+    } catch (error) {
+      console.error("Could not read Firebase Auth details for the team list", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return details;
+}
+
 /** Lists administrator accounts for users who can manage the team. */
 export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
   const context = await getAdminManagementContext(request.auth?.uid);
@@ -793,8 +820,9 @@ export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
     throw new HttpsError("permission-denied", "You do not have permission to view the team.");
   }
   const snapshot = await db.collection("admins").limit(200).get();
+  const authDetails = await getAdminAuthDetails(snapshot.docs.map((document) => document.id));
   const users = snapshot.docs
-    .map((document) => toAdminTeamRow(document.id, document.data()))
+    .map((document) => toAdminTeamRow(document.id, document.data(), authDetails.get(document.id)))
     .filter((row): row is AdminTeamRow => row !== null);
   return {users: sortAdminTeam(users)};
 });
