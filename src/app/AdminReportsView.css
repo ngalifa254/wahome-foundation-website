@@ -10,6 +10,11 @@
 
 /* Shared dashboard language for the non-report admin views. */
 .admin-list-view { display: grid; gap: 16px; color: #1f3a52; font: 400 12px/1.5 Montserrat, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+/* A grid item will not shrink below its content's min-content width unless it
+   is told to, so a wide table inside one widens the whole page instead of
+   scrolling in its own box. These let the item shrink; the table then scrolls
+   inside its wrap. */
+.admin-list-view > *, .admin-report-view > *, .report-page-content > *, .report-summary-list > * { min-width: 0; }
 .admin-view-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; padding-bottom: 13px; border-bottom: 1px solid #dde3e8; }
 .admin-view-heading h2 { margin: 0; color: #1f3a52; font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
 .admin-view-heading p { margin: 3px 0 0; color: #5b6670; font-size: 11px; }
@@ -50,7 +55,7 @@
 /* Toolbar row: the search box, filters and buttons share one 40px height. */
 .admin-field select, .admin-view-tools > .admin-secondary-button, .admin-view-tools > .admin-primary-button, .admin-toolbar .admin-secondary-button, .admin-toolbar .admin-primary-button { height: 40px; min-height: 40px; }
 .admin-search-box { height: 40px; }
-.admin-data-table-wrap { width: 100%; max-width: 100%; overflow: auto; }
+.admin-data-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: auto; }
 .admin-data-table { width: 100%; min-width: 700px; border-collapse: collapse; color: #344653; font-size: 11px; }
 .admin-data-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
 .admin-data-table th { border-bottom: 1px solid #cbd4da; padding: 8px 10px; color: #435361; font-size: 10px; font-weight: 650; text-align: left; white-space: nowrap; }
@@ -228,7 +233,7 @@
 .report-currency-select { display: flex; align-items: center; gap: 8px; color: #5b6670; font-size: 11px; font-weight: 600; }
 .report-currency-select select { width: auto; min-width: 86px; height: 36px; }
 .report-chart { width: 100%; height: 265px; margin: 0 0 8px; }
-.report-table-wrap { max-width: 100%; overflow: auto; }
+.report-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: auto; }
 .report-table { width: 100%; border-collapse: collapse; color: #344653; font-size: 11px; }
 .report-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
 .report-table th { border-bottom: 1px solid #cbd4da; padding: 8px 10px; color: #435361; font-size: 10px; font-weight: 650; text-align: left; white-space: nowrap; }
