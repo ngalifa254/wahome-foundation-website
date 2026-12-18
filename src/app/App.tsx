@@ -5,7 +5,6 @@ import image_DSC_0445 from "@/imports/DSC_0445.jpg";
 import image_Prizegiving_What_we_do from "@/imports/Prizegiving-What-we-do.png";
 import image_wells_of_hope from "@/imports/wells_of_hope.jpg";
 import image_fundeducation from "@/imports/fundeducation.jpg";
-import scholarshipPhoto from "@/imports/Scholarship.png";
 import alexPhoto from "@/imports/Alex.jpg";
 import jedidahPhoto from "@/imports/Jedidah.jpg";
 import jamesPhoto from "@/imports/James.jpg";
@@ -97,17 +96,19 @@ type Page =
   | "home"
   | "about"
   | "scholarship"
-  | "successStory"
   | "wells"
   | "prize"
   | "mentorship"
   | "event";
 
+/** A link may ask for a section of the page it opens, rather than its top. */
+type NavOptions = { section?: string };
+type NavHandler = (page: Page, options?: NavOptions) => void;
+
 const pagePaths: Record<Page, string> = {
   home: "/",
   about: "/about",
   scholarship: "/thomas-dk-wahome-scholarship",
-  successStory: "/the-success-story",
   wells: "/wells-of-hope",
   prize: "/prize-giving",
   mentorship: "/mentorship",
@@ -126,12 +127,6 @@ const pageSEO: Record<Page, { title: string; description: string }> = {
   scholarship: {
     title: "Thomas D.K. Wahome Scholarship | Wahome Foundation",
     description: "Learn how the Thomas D.K. Wahome Scholarship helps academically gifted students continue their education with tuition and ongoing support.",
-  },
-  // PLACEHOLDER SEO — revisit once Rita's story is supplied, so the description
-  // reflects what the page actually says rather than a generic framing.
-  successStory: {
-    title: "The Success Story | Wahome Foundation",
-    description: "Rita Wanjira, a past beneficiary of the Thomas D.K. Wahome Scholarship, is today a qualified nurse. Read her story.",
   },
   wells: {
     title: "Wells of Hope | Clean Water in Kenya | Wahome Foundation",
@@ -163,6 +158,9 @@ const legacyPagePaths: Record<string, Page> = {
   "/donations/boston": "event",
   "/donations/boston-marathon-2": "event",
   "/boston": "event",
+  // The page itself is gone; Hosting 301s this path, and this entry keeps a stale
+  // cached index.html from dropping the visitor on the home page instead.
+  "/the-success-story": "scholarship",
 };
 
 const pageFromPathname = (pathname: string): Page => {
@@ -174,6 +172,94 @@ const pageFromPathname = (pathname: string): Page => {
     ([, path]) => path === normalizedPath
   );
   return route?.[0] ?? "home";
+};
+
+/*
+ * Scrolling after a navigation.
+ *
+ * behavior "instant" throughout: redesign.css sets `html { scroll-behavior: smooth }`
+ * and the default "auto" defers to it, which would animate a jump the reader should
+ * never see, the destination page already being mounted.
+ */
+
+/** Gap left between the sticky header and the top of a section scrolled to. */
+const SECTION_GAP = 24;
+
+const scrollToTop = () => {
+  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  window.requestAnimationFrame(() =>
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" })
+  );
+};
+
+/*
+ * Scroll a section clear of the header and hold it there while the page settles.
+ *
+ * One pass is not enough. Anything above the section that gains height after the
+ * first measurement — a photo arriving, a font swapping — moves the target out from
+ * under the reader. So the offset is recomputed every frame and reapplied until the
+ * page stops moving under it. The header is measured rather than assumed, since its
+ * height differs between breakpoints.
+ *
+ * "Stops moving" needs both a settled target and a settled document height, held for
+ * several frames and for at least HOLD_MS. Frame-stability alone released after about
+ * 60ms, which looked settled only because the images that were about to move the page
+ * had not finished decoding yet: landing on a section near the foot of a page pulls
+ * lazy images just above it into range, and they then push it down. Four seconds is
+ * the limit, after which the position is accepted as it stands.
+ *
+ * The section is not given a scroll-margin-top as well: redesign.css already sets
+ * `scroll-padding-top: 115px` on html, which covers native fragment scrolling, and
+ * the two offsets would stack and overshoot.
+ *
+ * Abandoned the moment the reader scrolls for themselves — correcting a position
+ * they have just moved away from would be fighting them. Only real input counts:
+ * our own scrollTo raises none of these events. pointerdown is in the list for the
+ * scrollbar, which is dragged without touching wheel, key or touch.
+ */
+const SECTION_HOLD_MS = 900;
+
+const scrollToSection = (id: string) => {
+  let stableFrames = 0;
+  let previousTop: number | null = null;
+  let previousHeight: number | null = null;
+  let cancelled = false;
+  const startedAt = Date.now();
+  const deadline = startedAt + 4000;
+  const takeOver = () => { cancelled = true; };
+  const handedBack = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+  handedBack.forEach((event) =>
+    window.addEventListener(event, takeOver, { once: true, passive: true })
+  );
+  const release = () =>
+    handedBack.forEach((event) => window.removeEventListener(event, takeOver));
+
+  const step = () => {
+    if (cancelled) return release();
+    const target = document.getElementById(id);
+    if (target) {
+      const header = document.querySelector(".site-header");
+      const headerHeight = header?.getBoundingClientRect().height ?? 0;
+      const top = Math.max(
+        0,
+        target.getBoundingClientRect().top + window.scrollY - headerHeight - SECTION_GAP
+      );
+      const height = document.documentElement.scrollHeight;
+      const steady =
+        previousTop !== null &&
+        Math.abs(top - previousTop) < 1 &&
+        previousHeight !== null &&
+        height === previousHeight;
+      stableFrames = steady ? stableFrames + 1 : 0;
+      previousTop = top;
+      previousHeight = height;
+      window.scrollTo({ top, left: 0, behavior: "instant" });
+      if (stableFrames >= 6 && Date.now() - startedAt >= SECTION_HOLD_MS) return release();
+    }
+    if (Date.now() > deadline) return release();
+    window.requestAnimationFrame(step);
+  };
+  window.requestAnimationFrame(step);
 };
 
 const ADMIN_ROUTE = "/admin/registrations";
@@ -657,7 +743,6 @@ const navLinks: { label: string; page: Page }[] = [
   { label: "Home", page: "home" },
   { label: "About Us", page: "about" },
   { label: "Thomas D.K Wahome Scholarship", page: "scholarship" },
-  { label: "The Success Story", page: "successStory" },
   { label: "Wells of Hope", page: "wells" },
   { label: "Prize Giving", page: "prize" },
   { label: "Professional Mentorship Program", page: "mentorship" },
@@ -673,7 +758,7 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
   const [eventsOpen, setEventsOpen] = useState(false);
   // navLinks also drives the mobile list, so anything with its own top-level nav slot
   // (or its own dropdown entry) must be excluded here or it lands under "Our programmes".
-  const programmes = navLinks.filter(link => !["home", "about", "scholarship", "successStory", "prize", "event"].includes(link.page));
+  const programmes = navLinks.filter(link => !["home", "about", "scholarship", "prize", "event"].includes(link.page));
   const programmeActive = programmes.some(link => link.page === current);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -692,10 +777,12 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
       window.removeEventListener("pointerdown", closeOutside);
     };
   }, []);
+  // No scroll here: onNav is the app's navigate(), which now takes every link to the
+  // top of the new page. This copy also passed behavior "auto", which the stylesheet
+  // turned into a smooth animation.
   const go = (page: Page) => {
     onNav(page);
     setOpen(false); setProgrammesOpen(false); setScholarsOpen(false); setEventsOpen(false);
-    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
   return (
     <header ref={headerRef} className="site-header">
@@ -709,8 +796,8 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
             {programmesOpen && <div id="programme-menu" className="programme-dropdown">{programmes.map(link => <button key={link.page} onClick={() => go(link.page)} aria-current={current === link.page ? "page" : undefined}>{link.label}<ArrowRight size={15} /></button>)}</div>}
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setScholarsOpen(false); }}>
-            <button aria-expanded={scholarsOpen} data-active={current === "scholarship" || current === "successStory"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}>Scholarships <ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
-            {scholarsOpen && <div id="scholarship-menu" className="programme-dropdown"><button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Thomas D.K Wahome Scholarship <ArrowRight size={15} /></button><button onClick={() => go("successStory")} aria-current={current === "successStory" ? "page" : undefined}>The Success Story <ArrowRight size={15} /></button></div>}
+            <button aria-expanded={scholarsOpen} data-active={current === "scholarship"} aria-controls="scholarship-menu" onClick={() => { setScholarsOpen(!scholarsOpen); setProgrammesOpen(false); setEventsOpen(false); }}>Scholarships <ChevronRight size={13} className={scholarsOpen ? "chevron-open" : "chevron-down"} /></button>
+            {scholarsOpen && <div id="scholarship-menu" className="programme-dropdown"><button onClick={() => go("scholarship")} aria-current={current === "scholarship" ? "page" : undefined}>Thomas D.K Wahome Scholarship <ArrowRight size={15} /></button></div>}
           </div>
           <div className="programme-nav" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEventsOpen(false); }}>
             <button aria-expanded={eventsOpen} data-active={current === "prize" || current === "event"} aria-controls="events-menu" onClick={() => { setEventsOpen(!eventsOpen); setProgrammesOpen(false); setScholarsOpen(false); }}>Community & events <ChevronRight size={13} className={eventsOpen ? "chevron-open" : "chevron-down"} /></button>
@@ -1276,7 +1363,7 @@ function HeroStoryCTA({ onNav }: { onNav: (page: Page) => void }) {
 
 // ─── HOME PAGE ────────────────────────────────────────────────────────────────
 
-function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Page) => void; onOpenEventDialog: (dialog: EventDialog) => void; onPartnersClick: () => void }) {
+function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: NavHandler; onOpenEventDialog: (dialog: EventDialog) => void; onPartnersClick: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -1334,7 +1421,7 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
 
       <section className="layout approach-section"><div className="approach-heading"><span className="eyebrow">Our approach</span><h2>People at the heart<br />of every possibility.</h2><p>Lasting change grows from local relationships, shared purpose, and support that meets people where they are.</p><button className="button button-green" onClick={() => onNav("about")}>Get to know us <ArrowRight size={17} /></button></div><div className="approach-grid">{[{Icon:Handshake,title:"Community first",text:"Working alongside families, schools, and local leaders to respond to real needs."},{Icon:Heart,title:"Personal support",text:"Seeing the person behind every scholarship, every ambition, and every new beginning."},{Icon:GraduationCap,title:"Long-term commitment",text:"Creating pathways through education, essential resources, and ongoing guidance."},{Icon:TrendingUp,title:"Opportunity in action",text:"Connecting the next generation with the tools and people to move forward."}].map(({Icon,title,text}) => <div key={title}><span className="approach-icon"><Icon size={22} strokeWidth={1.6} /></span><h3>{title}</h3><p>{text}</p></div>)}</div></section>
 
-      <section className="scholar-section"><div className="layout scholar-grid"><img src={alexPhoto} alt="Alex Karani, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Foundation helped me join High School and gave me hope of pursuing a career in Agricultural Engineering.”</blockquote><p className="quote-credit"><strong>Alex Karani</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship")}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
+      <section className="scholar-section"><div className="layout scholar-grid"><img src={alexPhoto} alt="Alex Karani, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Foundation helped me join High School and gave me hope of pursuing a career in Agricultural Engineering.”</blockquote><p className="quote-credit"><strong>Alex Karani</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship", { section: "scholars" })}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
 
       <section className="layout news-section"><div className="section-heading"><div><span className="eyebrow">From our community</span><h2>Stories & updates</h2></div><p>The people, partnerships, and everyday<br />actions that move our mission forward.</p></div><div className="grid md:grid-cols-3 gap-6">{blogNewsItems.map((item,i) => <MediaCard key={i} {...item} />)}</div></section>
 
@@ -1648,6 +1735,32 @@ function WellsPage({
 
 // ─── SCHOLARSHIP PAGE ────────────────────────────────────────────────────────
 
+/*
+ * RITA WANJIRA — SUCCESS STORY CARD
+ *
+ * Only three facts about Rita Wanjira have been supplied: her name, that she is a
+ * past beneficiary of the Thomas D.K. Wahome Scholarship, and that she graduated as
+ * a nurse. Every sentence below is built from those three and nothing else, written
+ * in the Foundation's own third-person voice.
+ *
+ * DO NOT add her school or college, home area, family or financial circumstances,
+ * dates, hardships, ambitions or feelings, and do not put words in her mouth. None
+ * of that has been supplied, and she is a real, named person.
+ *
+ * This card replaced the standalone /the-success-story page, which was removed; that
+ * path now 301s to this one. Rita2.jpg is still in `src/imports/` but is no longer
+ * referenced, so it is not bundled. Her photographs must stay out of
+ * `src/imports/gallery/`, which is swept into the Prize Giving slider by the glob
+ * further down this file.
+ */
+// Her name stands on its own; what the scholarship did for her is the line under it.
+const RITA_NAME = "Rita Wanjira";
+const RITA_STANDFIRST = "From scholarship to graduate nurse";
+const RITA_BODY =
+  "Rita Wanjira is a past beneficiary of the Thomas D.K. Wahome Scholarship, and today " +
+  "she is a qualified nurse. The scholarship removed the cost of her education — the " +
+  "qualification she earned is hers for life.";
+
 function ScholarshipPage({
   onNav,
   onOpenDonate,
@@ -1669,7 +1782,7 @@ function ScholarshipPage({
             </h1>
             <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm mb-4">
               The Thomas D.K. Wahome Scholarship is our flagship programme, providing comprehensive financial
-              support for academically gifted students from low-income households in Kiambu County and
+              support for academically gifted students from low-income households in Laikipia County and
               beyond.
             </p>
             <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm mb-6">
@@ -1705,21 +1818,106 @@ function ScholarshipPage({
             </div>
           </div>
 
-          <div>
-            <div className="relative mx-auto aspect-[0.92/1] w-full max-h-[780px] overflow-hidden">
-              <img
-                src={scholarshipPhoto}
-                alt="Wahome Foundation team presenting a school backpack to a scholarship student"
-                className="absolute inset-0 h-full w-full object-cover object-bottom mix-blend-multiply"
-              />
-            </div>
+          <div className="min-w-0">
+            {/*
+              Rita1.jpg is a 1000x1430 portrait, so a square crop at object-position 52%
+              frames her from just above the cap to just below her folded arms. The file
+              itself is untouched.
 
+              The frame is landscape and the full column width, so that square sits inside
+              it with bare frame showing either side. Those flanks are painted to continue
+              her backdrop. Sampling Rita1.jpg's own edge pixels shows the backdrop varies on
+              both axes: it reads about #012350 down the left edge but #003770 down the right,
+              the studio light falling from the right, and each edge brightens toward the
+              middle of the frame and falls away top and bottom. A single flat fill, a radial
+              gradient, or a purely horizontal ramp all leave a visible seam — the first
+              version of this did, a soft vertical line where the flat flank met an edge that
+              was still changing down its height.
+
+              So each flank is its own element carrying the measured profile of the edge it
+              touches, stop for stop, and meets that edge at its own colour at every height.
+              They are flex-1, so they split whatever width the square leaves over and the
+              seam stays matched at any frame size; on mobile the square fills the frame and
+              they collapse to nothing. The second layer on each carries the vignette on
+              outwards, since the backdrop keeps darkening away from her.
+
+              The min-w-0 pair matters: below lg the grid track is sized by its content, and
+              the photo is 1000px wide on disk. Left to contribute that as its minimum, it
+              dragged the whole column out to 1000px and the page scrolled sideways. They
+              let the track win instead, and the square then follows the frame height.
+
+              aspect-[5/4] on a ~585px column gives a ~468px frame. 600px would need a
+              750px column, which is wider than the grid gives this side.
+
+              100svh - 22rem is the room the header, section padding and the text below
+              leave; on a short 1366x768 window the frame flattens rather than pushing the
+              words off-screen. svh, not vh, so a collapsing mobile URL bar cannot either.
+              Below lg the frame is square and the photo fills it edge to edge, no flanks.
+
+              lg:mt-1 drops the frame by the half-leading above the eyebrow text opposite,
+              so its top edge lines up with ABOUT THE SCHOLARSHIP rather than with the
+              invisible top of that line box.
+            */}
+            <div className="lg:mt-1">
+              <div className="flex w-full min-w-0 overflow-hidden rounded-2xl aspect-square lg:aspect-[5/4] lg:max-h-[calc(100svh-22rem)]">
+                <div
+                  aria-hidden="true"
+                  className="flex-1"
+                  style={{
+                    background:
+                      "linear-gradient(to left, rgba(0,0,0,0) 0%, rgba(0,0,0,0.18) 100%)," +
+                      "linear-gradient(to bottom, #001D43 0%, #001F46 10%, #01224D 30%, #012350 50%, #002049 70%, #001D45 90%, #001B42 100%)",
+                  }}
+                />
+                <img
+                  src={ritaGraduationPhoto}
+                  alt="Rita Wanjira in cap and gown at her nursing graduation, wearing a stethoscope"
+                  loading="eager"
+                  decoding="async"
+                  className="aspect-square h-full w-auto object-cover object-[center_52%]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="flex-1"
+                  style={{
+                    background:
+                      "linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.12) 100%)," +
+                      "linear-gradient(to bottom, #013169 0%, #01346D 10%, #003770 30%, #003770 50%, #013066 70%, #012D5E 90%, #012B5A 100%)",
+                  }}
+                />
+              </div>
+              <div className="mt-4">
+                <SectionTag>Success Story</SectionTag>
+                {/*
+                  redesign.css sets `.inner-page h2 { font-weight: 400 }`, which outranks
+                  Tailwind's font-bold, so the weight is set inline to make it stick.
+                */}
+                <h2
+                  className="text-2xl leading-tight text-[#1F3A52] mb-1"
+                  style={{ fontFamily: "'Montserrat', Arial, sans-serif", fontWeight: 700 }}
+                >
+                  {RITA_NAME}
+                </h2>
+                {/*
+                  A standfirst, not a second heading: it reads as the line under her name
+                  rather than as another step in the page outline. Set larger than the body
+                  below it, since both are #5B6670 and size is what separates them.
+                */}
+                <p
+                  className="text-lg leading-snug text-[#5B6670] mb-3"
+                  style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+                >
+                  {RITA_STANDFIRST}
+                </p>
+                <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm">{RITA_BODY}</p>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
       {/* 2. Meet Our Scholars */}
-      <section id="meet-our-scholars" className="py-16 px-6 bg-white">
+      <section id="scholars" className="py-16 px-6 bg-white">
         <div className="max-w-5xl mx-auto">
           <div className="text-center max-w-xl mx-auto mb-8">
             <SectionTag>Meet Our Scholars</SectionTag>
@@ -1828,180 +2026,6 @@ function ScholarshipPage({
                 </div>
               </div>
             ))}
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-// ─── THE SUCCESS STORY PAGE ──────────────────────────────────────────────────
-
-/*
- * DRAFT COPY — awaiting client approval.
- *
- * Only three facts about Rita Wanjira have been supplied: her name, that she is a
- * past beneficiary of the Thomas D.K. Wahome Scholarship, and that she graduated as
- * a nurse. Every sentence below is built from those three and nothing else, written
- * in the Foundation's own third-person voice.
- *
- * DO NOT add her school or college, home area, family or financial circumstances,
- * dates, hardships, ambitions or feelings, and do not put words in her mouth. None
- * of that has been supplied, and she is a real, named person.
- *
- * The "Her Story" section was removed at the client's request, so there is no prose
- * body on this page: the hero carries the whole account. If it is reinstated, write it
- * from supplied facts only, under the same limits as above.
- *
- * RITA_QUOTE stays null until Rita gives the Foundation a quote in her own words.
- * The pull-quote section does not render while it is null.
- *
- * Rita2.jpg is still in `src/imports/` but is no longer referenced, so it is not
- * bundled. Her photographs must stay out of `src/imports/gallery/`, which is swept
- * into the Prize Giving slider by the glob further down this file.
- */
-const RITA_PHOTO: string | null = ritaGraduationPhoto;
-const RITA_FULL_NAME: string | null = "Rita Wanjira";
-const RITA_HEADLINE: string | null = "Rita Wanjira: from scholarship to graduate nurse";
-const RITA_INTRO: string | null =
-  "Rita Wanjira is a past beneficiary of the Thomas D.K. Wahome Scholarship, and today she is a qualified nurse.";
-const RITA_QUOTE: string | null = null; // awaiting a quote from Rita, in her own words
-
-/** Visible marker so unfilled content can never ship unnoticed. */
-function ContentPlaceholder({ label }: { label: string }) {
-  return (
-    <p
-      className="rounded-xl border-2 border-dashed border-[#C9B07A] bg-[#FDF8EC] px-4 py-3 text-sm font-semibold text-[#7A5E1E]"
-      role="note"
-    >
-      Placeholder — awaiting content from the Foundation: {label}
-    </p>
-  );
-}
-
-function SuccessStoryPage({
-  onNav,
-  onOpenDonate,
-}: {
-  onNav: (p: Page) => void;
-  onOpenDonate: (amount?: number) => void;
-}) {
-  const subjectName = RITA_FULL_NAME ?? "Rita";
-
-  return (
-    <div className="pt-28 md:pt-32 min-h-screen bg-white">
-      {/* 1. Hero */}
-      <section className="py-6 sm:py-8 px-6 bg-white">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-10 lg:gap-16 items-center text-left">
-          <div>
-            <SectionTag>Success Story</SectionTag>
-
-            {RITA_HEADLINE ? (
-              <h1
-                className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-5"
-                style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-              >
-                {RITA_HEADLINE}
-              </h1>
-            ) : (
-              <>
-                <h1
-                  className="font-serif text-3xl md:text-4xl font-bold text-[#1F3A52] mb-4"
-                  style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-                >
-                  The Success Story
-                </h1>
-                <div className="mb-5">
-                  <ContentPlaceholder label="page headline" />
-                </div>
-              </>
-            )}
-
-            {RITA_INTRO ? (
-              <p className="text-lg text-[#30465A] leading-relaxed mb-5">{RITA_INTRO}</p>
-            ) : (
-              <div className="mb-5">
-                <ContentPlaceholder label="one-sentence introduction" />
-              </div>
-            )}
-
-            <p className="text-[#5B6670] leading-relaxed">
-              The scholarship removed the cost of her education. The qualification she earned is
-              hers for life.
-            </p>
-          </div>
-
-          {/*
-            Frame ratio 7/10 (0.700) matches the file's natural 1000x1430 (0.699), so
-            nothing is cropped. Above the fold — deliberately not lazy-loaded.
-          */}
-          <div className="relative mx-auto aspect-[7/10] w-full max-w-[20rem] overflow-hidden rounded-2xl shadow-md">
-            {RITA_PHOTO ? (
-              <img
-                src={RITA_PHOTO}
-                alt={`${subjectName} in cap and gown at her nursing graduation, wearing a stethoscope`}
-                loading="eager"
-                decoding="async"
-                className="h-full w-full object-cover object-center"
-              />
-            ) : (
-              <div
-                role="img"
-                aria-label={`Placeholder for ${subjectName}'s graduation photograph`}
-                className="flex h-full w-full items-center justify-center border-2 border-dashed border-[#C9B07A] bg-[#FDF8EC] p-6 text-center text-sm font-semibold text-[#7A5E1E]"
-              >
-                Placeholder — graduation photograph to be supplied
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-
-      {/* 2. Pull quote — only rendered if one has been supplied */}
-      {RITA_QUOTE && (
-        <section className="py-16 px-6 bg-white">
-          <div className="max-w-3xl mx-auto bg-[#1F3A52] text-white p-8 md:p-10 rounded-2xl space-y-4">
-            <Quote className="w-8 h-8 text-[#2C6E9E]" aria-hidden="true" />
-            <blockquote className="text-lg leading-relaxed text-[#C3CBD1]">
-              “{RITA_QUOTE}”
-            </blockquote>
-            <div className="border-t border-[#1E3F58] pt-3">
-              <p className="font-bold text-white text-sm">{subjectName}</p>
-              <p className="text-xs text-[#2C6E9E]">
-                Thomas D.K. Wahome Scholarship beneficiary
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 3. Where next */}
-      <section className="py-20 px-6 bg-white border-t border-[#F1F4F7]">
-        <div className="max-w-3xl mx-auto text-center">
-          <h2
-            className="font-serif text-2xl sm:text-3xl font-bold text-[#1F3A52] mb-4"
-            style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
-          >
-            Open the same door for another student
-          </h2>
-          <p className="text-[#5B6670] leading-relaxed mb-8">
-            The Thomas D.K. Wahome Scholarship covers tuition, learning materials and examination
-            fees for academically gifted students from low-income households.
-          </p>
-          <div className="flex flex-wrap justify-center gap-4">
-            <button
-              onClick={() => onNav("scholarship")}
-              className="px-6 py-3 rounded-xl border border-[#2C6E9E] text-[#1F3A52] font-semibold text-sm hover:bg-[#F1F4F7] transition-colors"
-            >
-              About the scholarship
-            </button>
-            <button
-              onClick={() => onOpenDonate()}
-              className="px-6 py-3 rounded-xl bg-[#16324A] text-white font-semibold text-sm hover:bg-[#1A3A52] transition-colors"
-            >
-              Make a change
-            </button>
           </div>
         </div>
       </section>
@@ -2596,6 +2620,14 @@ export default function App() {
     };
   }, []);
 
+  // A link opened in a new tab arrives with its fragment already in the URL, but the
+  // section it names does not exist until React has rendered, so the browser's own
+  // jump finds nothing. Run it again now that there is something to find.
+  useEffect(() => {
+    const section = window.location.hash.slice(1);
+    if (section) scrollToSection(section);
+  }, []);
+
   useEffect(() => {
     const canonicalUrl = new URL(pagePaths[page], "https://wahomefoundation.com").href;
     const { title, description } = pageSEO[page];
@@ -2636,30 +2668,34 @@ export default function App() {
   }
 
   // 2. WEBSITE ROUTING CONTROLLERS
-  const navigate = (next: Page) => {
-    const nextPath = pagePaths[next];
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState(null, "", nextPath);
+
+  /*
+   * Every forward navigation lands at the top of the new page, unless the link names
+   * a section of it.
+   *
+   * This belongs here and nowhere else. All in-page links call onNav, which is this
+   * function, so one rule here covers the site; the navbar used to carry its own copy
+   * in go() and every other link — "Explore programme" and the rest — therefore kept
+   * whatever scroll offset the previous page had, and opened part way down.
+   *
+   * A section is carried in the URL as a fragment, so the result of a click can be
+   * bookmarked and reopened, and the mount effect above honours it on a cold load.
+   *
+   * Only forward navigation scrolls. Back and forward go through the popstate listener,
+   * which deliberately does not, leaving the browser to restore where the reader was.
+   */
+  const navigate: NavHandler = (next, options) => {
+    const section = options?.section;
+    const nextUrl = pagePaths[next] + (section ? `#${section}` : "");
+    if (window.location.pathname + window.location.hash !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
     }
     setPage(next);
+    if (section) scrollToSection(section);
+    else scrollToTop();
   };
 
-  const navigateToPartners = () => {
-    navigate("about");
-    let attempts = 0;
-    const scrollToPartners = () => {
-      const target = document.getElementById("powered-by-partners");
-      if (target) {
-        const headerOffset = document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0;
-        const targetTop = target.getBoundingClientRect().top + window.scrollY - headerOffset - 16;
-        window.scrollTo({ top: targetTop, behavior: "auto" });
-        if (attempts++ < 10) window.setTimeout(scrollToPartners, 120);
-      } else if (attempts++ < 12) {
-        window.setTimeout(scrollToPartners, 50);
-      }
-    };
-    window.setTimeout(scrollToPartners, 50);
-  };
+  const navigateToPartners = () => navigate("about", { section: "powered-by-partners" });
 
   const openEventDialog = (dialog: EventDialog) => {
     setEventDialogRequest(dialog);
@@ -2678,9 +2714,6 @@ export default function App() {
     about: <AboutPage onNav={navigate} />,
     scholarship: (
       <ScholarshipPage onNav={navigate} onOpenDonate={openDonate} />
-    ),
-    successStory: (
-      <SuccessStoryPage onNav={navigate} onOpenDonate={openDonate} />
     ),
     wells: <WellsPage onNav={navigate} onOpenDonate={openDonate} />,
     prize: <PrizePage onNav={navigate} onOpenDonate={openDonate} />,

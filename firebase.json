@@ -81,6 +81,7 @@
       }
     ],
     "redirects": [
+      { "regex": "^/the-success-story/?$", "destination": "/thomas-dk-wahome-scholarship", "type": 301 },
       { "regex": "^/boston/?$", "destination": "/miles-for-minds", "type": 301 },
       { "regex": "^/donations/(boston|boston-marathon-2)/?$", "destination": "/miles-for-minds", "type": 301 },
       { "regex": "^/about/$", "destination": "/about", "type": 301 },
