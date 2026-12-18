@@ -1722,46 +1722,89 @@ function ScholarshipPage({
             </div>
           </div>
 
-          <div>
+          <div className="min-w-0">
             {/*
-              Rita1.jpg is a 1000x1430 portrait. A square frame therefore crops it, and
-              object-position 52% places that square from just above the cap down to just
-              below her folded arms. The file itself is untouched.
+              Rita1.jpg is a 1000x1430 portrait, so a square crop at object-position 52%
+              frames her from just above the cap to just below her folded arms. The file
+              itself is untouched.
 
-              The card has to read whole on one screen. Letting the square drive the card
-              width cannot do that: a narrower card wraps the caption onto more lines, and
-              measured at every width from 290px to 368px the card never came in under
-              525px against the ~508px a 1366x768 window leaves. So the square is capped by
-              its own height instead and centred, and the card keeps a width that wraps the
-              text well. 100svh - 25rem is the room left by the fixed header, the section
-              padding and the caption. svh, not vh, so a mobile URL bar collapsing cannot
-              push the caption off-screen.
+              The frame is landscape and the full column width, so that square sits inside
+              it with bare frame showing either side. Those flanks are painted to continue
+              her backdrop. Sampling Rita1.jpg's own edge pixels shows the backdrop varies on
+              both axes: it reads about #012350 down the left edge but #003770 down the right,
+              the studio light falling from the right, and each edge brightens toward the
+              middle of the frame and falls away top and bottom. A single flat fill, a radial
+              gradient, or a purely horizontal ramp all leave a visible seam — the first
+              version of this did, a soft vertical line where the flat flank met an edge that
+              was still changing down its height.
+
+              So each flank is its own element carrying the measured profile of the edge it
+              touches, stop for stop, and meets that edge at its own colour at every height.
+              They are flex-1, so they split whatever width the square leaves over and the
+              seam stays matched at any frame size; on mobile the square fills the frame and
+              they collapse to nothing. The second layer on each carries the vignette on
+              outwards, since the backdrop keeps darkening away from her.
+
+              The min-w-0 pair matters: below lg the grid track is sized by its content, and
+              the photo is 1000px wide on disk. Left to contribute that as its minimum, it
+              dragged the whole column out to 1000px and the page scrolled sideways. They
+              let the track win instead, and the square then follows the frame height.
+
+              aspect-[5/4] on a ~585px column gives a ~468px frame. 600px would need a
+              750px column, which is wider than the grid gives this side.
+
+              100svh - 22rem is the room the header, section padding and the text below
+              leave; on a short 1366x768 window the frame flattens rather than pushing the
+              words off-screen. svh, not vh, so a collapsing mobile URL bar cannot either.
+              Below lg the frame is square and the photo fills it edge to edge, no flanks.
 
               lg:mt-1 drops the frame by the half-leading above the eyebrow text opposite,
-              so the card's top edge lines up with ABOUT THE SCHOLARSHIP rather than with
-              the invisible top of its line box. Below lg the card stacks, full width.
+              so its top edge lines up with ABOUT THE SCHOLARSHIP rather than with the
+              invisible top of that line box.
             */}
-            <figure className="mx-auto w-full max-w-[23rem] overflow-hidden rounded-2xl border border-[#DDE8F0] bg-white p-3 shadow-sm lg:mt-1">
-              <div className="mx-auto aspect-square w-full overflow-hidden rounded-xl bg-[#D7E0E8] lg:max-w-[calc(100svh-25rem)]">
+            <div className="lg:mt-1">
+              <div className="flex w-full min-w-0 overflow-hidden rounded-2xl aspect-square lg:aspect-[5/4] lg:max-h-[calc(100svh-22rem)]">
+                <div
+                  aria-hidden="true"
+                  className="flex-1"
+                  style={{
+                    background:
+                      "linear-gradient(to left, rgba(0,0,0,0) 0%, rgba(0,0,0,0.18) 100%)," +
+                      "linear-gradient(to bottom, #001D43 0%, #001F46 10%, #01224D 30%, #012350 50%, #002049 70%, #001D45 90%, #001B42 100%)",
+                  }}
+                />
                 <img
                   src={ritaGraduationPhoto}
                   alt="Rita Wanjira in cap and gown at her nursing graduation, wearing a stethoscope"
                   loading="eager"
                   decoding="async"
-                  className="h-full w-full object-cover object-[center_52%]"
+                  className="aspect-square h-full w-auto object-cover object-[center_52%]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="flex-1"
+                  style={{
+                    background:
+                      "linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.12) 100%)," +
+                      "linear-gradient(to bottom, #013169 0%, #01346D 10%, #003770 30%, #003770 50%, #013066 70%, #012D5E 90%, #012B5A 100%)",
+                  }}
                 />
               </div>
-              <figcaption className="px-2 pt-4 pb-1 text-left">
+              <div className="mt-4">
                 <SectionTag>Success Story</SectionTag>
+                {/*
+                  redesign.css sets `.inner-page h2 { font-weight: 400 }`, which outranks
+                  Tailwind's font-bold, so the weight is set inline to make it stick.
+                */}
                 <h2
-                  className="text-lg sm:text-xl font-bold leading-snug text-[#1F3A52] mb-1.5"
-                  style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+                  className="text-2xl leading-snug text-[#1F3A52] mb-2"
+                  style={{ fontFamily: "'Montserrat', Arial, sans-serif", fontWeight: 700 }}
                 >
                   {RITA_HEADLINE}
                 </h2>
                 <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm">{RITA_BODY}</p>
-              </figcaption>
-            </figure>
+              </div>
+            </div>
           </div>
         </div>
       </section>
