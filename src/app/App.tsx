@@ -685,10 +685,12 @@ function Navbar({ current, onNav, onOpenDonate }: NavbarProps) {
       window.removeEventListener("pointerdown", closeOutside);
     };
   }, []);
+  // No scroll here: onNav is the app's navigate(), which now takes every link to the
+  // top of the new page. This copy also passed behavior "auto", which the stylesheet
+  // turned into a smooth animation.
   const go = (page: Page) => {
     onNav(page);
     setOpen(false); setProgrammesOpen(false); setScholarsOpen(false); setEventsOpen(false);
-    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "auto" }));
   };
   return (
     <header ref={headerRef} className="site-header">
@@ -2553,14 +2555,47 @@ export default function App() {
   }
 
   // 2. WEBSITE ROUTING CONTROLLERS
+
+  /*
+   * Every forward navigation lands at the top of the new page.
+   *
+   * This belongs here and nowhere else. All 38 in-page links call onNav, which is
+   * this function, so one scroll here covers the site; the navbar used to carry its
+   * own copy in go() and every other link — "Explore programme", "Meet our scholars"
+   * — therefore kept whatever scroll offset the previous page had, and opened part
+   * way down.
+   *
+   * behavior "instant", not "auto": redesign.css sets `html { scroll-behavior: smooth }`
+   * and "auto" defers to the stylesheet, so the jump animated. "instant" is the one
+   * value that overrides it for a single call, which is what this needs — the new page
+   * is already mounted, so an animated scroll is just the reader watching the wrong
+   * page slide past.
+   *
+   * Twice: once now, so nothing is seen scrolling, and again after the new page has
+   * painted, in case its own layout lands at a different offset.
+   *
+   * Only forward navigation. Back and forward through history go through the popstate
+   * listener above, which deliberately does not scroll, leaving the browser to restore
+   * the position the reader left.
+   */
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    window.requestAnimationFrame(() =>
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" })
+    );
+  };
+
   const navigate = (next: Page) => {
     const nextPath = pagePaths[next];
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
     setPage(next);
+    scrollToTop();
   };
 
+  // navigate() has just sent the page to the top; these run from 50ms onwards and so
+  // land after it, which is what lets this one deliberately finish somewhere else.
   const navigateToPartners = () => {
     navigate("about");
     let attempts = 0;
