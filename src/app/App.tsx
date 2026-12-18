@@ -1724,24 +1724,37 @@ function ScholarshipPage({
 
           <div>
             {/*
-              Frame ratio 7/10 (0.700) matches Rita1.jpg's natural 1000x1430 (0.699), so
-              object-cover crops nothing. The card sits on the section's #F1F4F7 and so
-              is white, and it stacks under the copy below the lg breakpoint.
+              Rita1.jpg is a 1000x1430 portrait. A square frame therefore crops it, and
+              object-position 52% places that square from just above the cap down to just
+              below her folded arms. The file itself is untouched.
+
+              The card has to read whole on one screen. Letting the square drive the card
+              width cannot do that: a narrower card wraps the caption onto more lines, and
+              measured at every width from 290px to 368px the card never came in under
+              525px against the ~508px a 1366x768 window leaves. So the square is capped by
+              its own height instead and centred, and the card keeps a width that wraps the
+              text well. 100svh - 25rem is the room left by the fixed header, the section
+              padding and the caption. svh, not vh, so a mobile URL bar collapsing cannot
+              push the caption off-screen.
+
+              lg:mt-1 drops the frame by the half-leading above the eyebrow text opposite,
+              so the card's top edge lines up with ABOUT THE SCHOLARSHIP rather than with
+              the invisible top of its line box. Below lg the card stacks, full width.
             */}
-            <figure className="mx-auto w-full max-w-[23rem] overflow-hidden rounded-2xl border border-[#DDE8F0] bg-white shadow-sm">
-              <div className="aspect-[7/10] w-full overflow-hidden bg-[#D7E0E8]">
+            <figure className="mx-auto w-full max-w-[23rem] overflow-hidden rounded-2xl border border-[#DDE8F0] bg-white p-3 shadow-sm lg:mt-1">
+              <div className="mx-auto aspect-square w-full overflow-hidden rounded-xl bg-[#D7E0E8] lg:max-w-[calc(100svh-25rem)]">
                 <img
                   src={ritaGraduationPhoto}
                   alt="Rita Wanjira in cap and gown at her nursing graduation, wearing a stethoscope"
-                  loading="lazy"
+                  loading="eager"
                   decoding="async"
-                  className="h-full w-full object-cover object-center"
+                  className="h-full w-full object-cover object-[center_52%]"
                 />
               </div>
-              <figcaption className="px-5 py-5 text-left">
+              <figcaption className="px-2 pt-4 pb-1 text-left">
                 <SectionTag>Success Story</SectionTag>
                 <h2
-                  className="text-lg sm:text-xl font-bold leading-snug text-[#1F3A52] mb-2"
+                  className="text-lg sm:text-xl font-bold leading-snug text-[#1F3A52] mb-1.5"
                   style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
                 >
                   {RITA_HEADLINE}
