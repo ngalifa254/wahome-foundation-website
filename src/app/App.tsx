@@ -1686,7 +1686,7 @@ function ScholarshipPage({
             </h1>
             <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm mb-4">
               The Thomas D.K. Wahome Scholarship is our flagship programme, providing comprehensive financial
-              support for academically gifted students from low-income households in Kiambu County and
+              support for academically gifted students from low-income households in Laikipia County and
               beyond.
             </p>
             <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm mb-6">
