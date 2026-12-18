@@ -1753,7 +1753,9 @@ function WellsPage({
  * `src/imports/gallery/`, which is swept into the Prize Giving slider by the glob
  * further down this file.
  */
-const RITA_HEADLINE = "Rita Wanjira: from scholarship to graduate nurse";
+// Her name stands on its own; what the scholarship did for her is the line under it.
+const RITA_NAME = "Rita Wanjira";
+const RITA_STANDFIRST = "From scholarship to graduate nurse";
 const RITA_BODY =
   "Rita Wanjira is a past beneficiary of the Thomas D.K. Wahome Scholarship, and today " +
   "she is a qualified nurse. The scholarship removed the cost of her education — the " +
@@ -1891,11 +1893,22 @@ function ScholarshipPage({
                   Tailwind's font-bold, so the weight is set inline to make it stick.
                 */}
                 <h2
-                  className="text-2xl leading-snug text-[#1F3A52] mb-2"
+                  className="text-2xl leading-tight text-[#1F3A52] mb-1"
                   style={{ fontFamily: "'Montserrat', Arial, sans-serif", fontWeight: 700 }}
                 >
-                  {RITA_HEADLINE}
+                  {RITA_NAME}
                 </h2>
+                {/*
+                  A standfirst, not a second heading: it reads as the line under her name
+                  rather than as another step in the page outline. Set larger than the body
+                  below it, since both are #5B6670 and size is what separates them.
+                */}
+                <p
+                  className="text-lg leading-snug text-[#5B6670] mb-3"
+                  style={{ fontFamily: "'Montserrat', Arial, sans-serif" }}
+                >
+                  {RITA_STANDFIRST}
+                </p>
                 <p className="text-[#5B6670] leading-relaxed text-xs sm:text-sm">{RITA_BODY}</p>
               </div>
             </div>
