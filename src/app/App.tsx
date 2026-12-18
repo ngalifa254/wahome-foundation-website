@@ -101,6 +101,10 @@ type Page =
   | "mentorship"
   | "event";
 
+/** A link may ask for a section of the page it opens, rather than its top. */
+type NavOptions = { section?: string };
+type NavHandler = (page: Page, options?: NavOptions) => void;
+
 const pagePaths: Record<Page, string> = {
   home: "/",
   about: "/about",
@@ -168,6 +172,94 @@ const pageFromPathname = (pathname: string): Page => {
     ([, path]) => path === normalizedPath
   );
   return route?.[0] ?? "home";
+};
+
+/*
+ * Scrolling after a navigation.
+ *
+ * behavior "instant" throughout: redesign.css sets `html { scroll-behavior: smooth }`
+ * and the default "auto" defers to it, which would animate a jump the reader should
+ * never see, the destination page already being mounted.
+ */
+
+/** Gap left between the sticky header and the top of a section scrolled to. */
+const SECTION_GAP = 24;
+
+const scrollToTop = () => {
+  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  window.requestAnimationFrame(() =>
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" })
+  );
+};
+
+/*
+ * Scroll a section clear of the header and hold it there while the page settles.
+ *
+ * One pass is not enough. Anything above the section that gains height after the
+ * first measurement — a photo arriving, a font swapping — moves the target out from
+ * under the reader. So the offset is recomputed every frame and reapplied until the
+ * page stops moving under it. The header is measured rather than assumed, since its
+ * height differs between breakpoints.
+ *
+ * "Stops moving" needs both a settled target and a settled document height, held for
+ * several frames and for at least HOLD_MS. Frame-stability alone released after about
+ * 60ms, which looked settled only because the images that were about to move the page
+ * had not finished decoding yet: landing on a section near the foot of a page pulls
+ * lazy images just above it into range, and they then push it down. Four seconds is
+ * the limit, after which the position is accepted as it stands.
+ *
+ * The section is not given a scroll-margin-top as well: redesign.css already sets
+ * `scroll-padding-top: 115px` on html, which covers native fragment scrolling, and
+ * the two offsets would stack and overshoot.
+ *
+ * Abandoned the moment the reader scrolls for themselves — correcting a position
+ * they have just moved away from would be fighting them. Only real input counts:
+ * our own scrollTo raises none of these events. pointerdown is in the list for the
+ * scrollbar, which is dragged without touching wheel, key or touch.
+ */
+const SECTION_HOLD_MS = 900;
+
+const scrollToSection = (id: string) => {
+  let stableFrames = 0;
+  let previousTop: number | null = null;
+  let previousHeight: number | null = null;
+  let cancelled = false;
+  const startedAt = Date.now();
+  const deadline = startedAt + 4000;
+  const takeOver = () => { cancelled = true; };
+  const handedBack = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+  handedBack.forEach((event) =>
+    window.addEventListener(event, takeOver, { once: true, passive: true })
+  );
+  const release = () =>
+    handedBack.forEach((event) => window.removeEventListener(event, takeOver));
+
+  const step = () => {
+    if (cancelled) return release();
+    const target = document.getElementById(id);
+    if (target) {
+      const header = document.querySelector(".site-header");
+      const headerHeight = header?.getBoundingClientRect().height ?? 0;
+      const top = Math.max(
+        0,
+        target.getBoundingClientRect().top + window.scrollY - headerHeight - SECTION_GAP
+      );
+      const height = document.documentElement.scrollHeight;
+      const steady =
+        previousTop !== null &&
+        Math.abs(top - previousTop) < 1 &&
+        previousHeight !== null &&
+        height === previousHeight;
+      stableFrames = steady ? stableFrames + 1 : 0;
+      previousTop = top;
+      previousHeight = height;
+      window.scrollTo({ top, left: 0, behavior: "instant" });
+      if (stableFrames >= 6 && Date.now() - startedAt >= SECTION_HOLD_MS) return release();
+    }
+    if (Date.now() > deadline) return release();
+    window.requestAnimationFrame(step);
+  };
+  window.requestAnimationFrame(step);
 };
 
 const ADMIN_ROUTE = "/admin/registrations";
@@ -1271,7 +1363,7 @@ function HeroStoryCTA({ onNav }: { onNav: (page: Page) => void }) {
 
 // ─── HOME PAGE ────────────────────────────────────────────────────────────────
 
-function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Page) => void; onOpenEventDialog: (dialog: EventDialog) => void; onPartnersClick: () => void }) {
+function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: NavHandler; onOpenEventDialog: (dialog: EventDialog) => void; onPartnersClick: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -1329,7 +1421,7 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: (p: Pa
 
       <section className="layout approach-section"><div className="approach-heading"><span className="eyebrow">Our approach</span><h2>People at the heart<br />of every possibility.</h2><p>Lasting change grows from local relationships, shared purpose, and support that meets people where they are.</p><button className="button button-green" onClick={() => onNav("about")}>Get to know us <ArrowRight size={17} /></button></div><div className="approach-grid">{[{Icon:Handshake,title:"Community first",text:"Working alongside families, schools, and local leaders to respond to real needs."},{Icon:Heart,title:"Personal support",text:"Seeing the person behind every scholarship, every ambition, and every new beginning."},{Icon:GraduationCap,title:"Long-term commitment",text:"Creating pathways through education, essential resources, and ongoing guidance."},{Icon:TrendingUp,title:"Opportunity in action",text:"Connecting the next generation with the tools and people to move forward."}].map(({Icon,title,text}) => <div key={title}><span className="approach-icon"><Icon size={22} strokeWidth={1.6} /></span><h3>{title}</h3><p>{text}</p></div>)}</div></section>
 
-      <section className="scholar-section"><div className="layout scholar-grid"><img src={alexPhoto} alt="Alex Karani, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Foundation helped me join High School and gave me hope of pursuing a career in Agricultural Engineering.”</blockquote><p className="quote-credit"><strong>Alex Karani</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship")}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
+      <section className="scholar-section"><div className="layout scholar-grid"><img src={alexPhoto} alt="Alex Karani, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Foundation helped me join High School and gave me hope of pursuing a career in Agricultural Engineering.”</blockquote><p className="quote-credit"><strong>Alex Karani</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship", { section: "scholars" })}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
 
       <section className="layout news-section"><div className="section-heading"><div><span className="eyebrow">From our community</span><h2>Stories & updates</h2></div><p>The people, partnerships, and everyday<br />actions that move our mission forward.</p></div><div className="grid md:grid-cols-3 gap-6">{blogNewsItems.map((item,i) => <MediaCard key={i} {...item} />)}</div></section>
 
@@ -1812,7 +1904,7 @@ function ScholarshipPage({
       </section>
 
       {/* 2. Meet Our Scholars */}
-      <section id="meet-our-scholars" className="py-16 px-6 bg-white">
+      <section id="scholars" className="py-16 px-6 bg-white">
         <div className="max-w-5xl mx-auto">
           <div className="text-center max-w-xl mx-auto mb-8">
             <SectionTag>Meet Our Scholars</SectionTag>
@@ -2515,6 +2607,14 @@ export default function App() {
     };
   }, []);
 
+  // A link opened in a new tab arrives with its fragment already in the URL, but the
+  // section it names does not exist until React has rendered, so the browser's own
+  // jump finds nothing. Run it again now that there is something to find.
+  useEffect(() => {
+    const section = window.location.hash.slice(1);
+    if (section) scrollToSection(section);
+  }, []);
+
   useEffect(() => {
     const canonicalUrl = new URL(pagePaths[page], "https://wahomefoundation.com").href;
     const { title, description } = pageSEO[page];
@@ -2557,61 +2657,32 @@ export default function App() {
   // 2. WEBSITE ROUTING CONTROLLERS
 
   /*
-   * Every forward navigation lands at the top of the new page.
+   * Every forward navigation lands at the top of the new page, unless the link names
+   * a section of it.
    *
-   * This belongs here and nowhere else. All 38 in-page links call onNav, which is
-   * this function, so one scroll here covers the site; the navbar used to carry its
-   * own copy in go() and every other link — "Explore programme", "Meet our scholars"
-   * — therefore kept whatever scroll offset the previous page had, and opened part
-   * way down.
+   * This belongs here and nowhere else. All in-page links call onNav, which is this
+   * function, so one rule here covers the site; the navbar used to carry its own copy
+   * in go() and every other link — "Explore programme" and the rest — therefore kept
+   * whatever scroll offset the previous page had, and opened part way down.
    *
-   * behavior "instant", not "auto": redesign.css sets `html { scroll-behavior: smooth }`
-   * and "auto" defers to the stylesheet, so the jump animated. "instant" is the one
-   * value that overrides it for a single call, which is what this needs — the new page
-   * is already mounted, so an animated scroll is just the reader watching the wrong
-   * page slide past.
+   * A section is carried in the URL as a fragment, so the result of a click can be
+   * bookmarked and reopened, and the mount effect above honours it on a cold load.
    *
-   * Twice: once now, so nothing is seen scrolling, and again after the new page has
-   * painted, in case its own layout lands at a different offset.
-   *
-   * Only forward navigation. Back and forward through history go through the popstate
-   * listener above, which deliberately does not scroll, leaving the browser to restore
-   * the position the reader left.
+   * Only forward navigation scrolls. Back and forward go through the popstate listener,
+   * which deliberately does not, leaving the browser to restore where the reader was.
    */
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    window.requestAnimationFrame(() =>
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" })
-    );
-  };
-
-  const navigate = (next: Page) => {
-    const nextPath = pagePaths[next];
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState(null, "", nextPath);
+  const navigate: NavHandler = (next, options) => {
+    const section = options?.section;
+    const nextUrl = pagePaths[next] + (section ? `#${section}` : "");
+    if (window.location.pathname + window.location.hash !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
     }
     setPage(next);
-    scrollToTop();
+    if (section) scrollToSection(section);
+    else scrollToTop();
   };
 
-  // navigate() has just sent the page to the top; these run from 50ms onwards and so
-  // land after it, which is what lets this one deliberately finish somewhere else.
-  const navigateToPartners = () => {
-    navigate("about");
-    let attempts = 0;
-    const scrollToPartners = () => {
-      const target = document.getElementById("powered-by-partners");
-      if (target) {
-        const headerOffset = document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0;
-        const targetTop = target.getBoundingClientRect().top + window.scrollY - headerOffset - 16;
-        window.scrollTo({ top: targetTop, behavior: "auto" });
-        if (attempts++ < 10) window.setTimeout(scrollToPartners, 120);
-      } else if (attempts++ < 12) {
-        window.setTimeout(scrollToPartners, 50);
-      }
-    };
-    window.setTimeout(scrollToPartners, 50);
-  };
+  const navigateToPartners = () => navigate("about", { section: "powered-by-partners" });
 
   const openEventDialog = (dialog: EventDialog) => {
     setEventDialogRequest(dialog);
