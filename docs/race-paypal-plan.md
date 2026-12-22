@@ -25,7 +25,8 @@ backend work is *connecting and extending* existing code, not writing it.
   KES 500 / 1,000 / 1,500.
 - Registration modal gets the donation modal's toggle, **M-Pesa selected by default**.
 - PayPal registrations auto-confirm on verified capture. M-Pesa stays pending.
-- No sandbox. One live Regular (USD 5) payment, then refund.
+- No sandbox. The live test is one real Regular (USD 5) registration, by a
+  real participant, and it is **kept**: not refunded, not cancelled.
 - Amounts stay in their own currency. Never convert, never add KES and USD.
 - Beneficiary-school students (free, via school representative) are unchanged.
 - Do not touch `src/app/App.tsx`. Do not change the checks in `isMatchingRaceCapture`.
@@ -258,6 +259,38 @@ All in `src/app/EventRegistrationsDashboard.tsx`.
   currency, keep `amount` as a real number (`kind: "number"`), and add
   `paypalOrderId` and `paypalCaptureId`. `src/lib/excelExport.ts` needs no change.
 
+### Switch to M-Pesa
+
+A participant who abandons PayPal checkout leaves a pending entry holding an
+order it will never pay. `confirmRaceRegistration` refuses such a record on
+purpose, because marking it paid while an uncaptured order exists could hide a
+real payment — so without a way out, the entry is stuck.
+
+New callable `switchRaceRegistrationToMpesa`, behind `requirePaymentAdmin`:
+
+1. Fetches the order from PayPal. If it has any capture, or PayPal reports it
+   `COMPLETED`, it refuses and points to the reconciliation tools.
+2. If PayPal cannot be reached, or does not know the order, **nothing is
+   changed**. Guessing "probably unpaid" from a failed lookup is the mistake the
+   action exists to prevent.
+3. Otherwise it clears `paypalOrderId` and `paypalOrderAmountUsd`, sets
+   `paymentMethod: "mpesa"`, `currency: "KES"` and `amount` to the tier's KES
+   price, and records `switchedToMpesaBy` and `switchedToMpesaAt`. The released
+   order id is kept as `abandonedPaypalOrderId`, so the trail from a later
+   PayPal query back to the registration survives.
+
+After the switch, the ordinary Confirm payment action works.
+
+In the dashboard the action appears only on a pending entry that still holds a
+PayPal order, and asks for confirmation first. The participant's side of this
+is the Paybill fallback shown on an unpaid PayPal confirmation.
+
+**No Turnstile on `startRacePayPalOrder`.** Considered and declined: PayPal's
+idempotency key is `race-${registrationId}-${usd}`, so repeat calls for one
+registration collapse into a single order, and an unpaid order is worthless. A
+second Turnstile widget inside the same modal is poor UX and more moving parts
+in the money path.
+
 ---
 
 ## Verification
@@ -284,13 +317,46 @@ All in `src/app/EventRegistrationsDashboard.tsx`.
    redirects, `robots.txt` and `sitemap.xml`.
    Build with `pnpm exec vite build --mode cloud` — **not `pnpm build`**, which has
    no `.env.production*` and ships without a Firebase key.
-8. After merge: one live Regular USD 5 payment. Confirm **Payment confirmed**,
-   Fee **USD 5.00**, Payment **PayPal**, Receipt = the capture id; cross-check in
-   PayPal; export and check the columns. Then refund in PayPal.
-   **A refund does not write back to Firestore** — `paypalWebhook` handles capture
-   events only, so the record stays "verified". Clean up with
-   `unconfirmRaceRegistration`, then `cancelRaceRegistration`. Registrations have
-   no `isTest` flag, unlike donations; cancelling is the mechanism.
+8. After merge and deploy: the live test, below.
+
+---
+
+## Live test plan
+
+Run immediately after the merge deploys. Three things have never been proven
+against real PayPal, because the emulator has no credentials: that a real order
+id comes back, that a stale saved price produces a *new* order, and that Switch
+to M-Pesa can tell a captured order from an abandoned one.
+
+**Step 1 — a real registration.** Register a real participant, with their real
+name and details, as **Regular**, paying by **PayPal or card**, **USD 5.00**.
+This is a genuine entry in the race. It is not refunded, not cancelled, and not
+marked as a test: it stands as that participant's registration.
+
+**Step 2 — check the record.** In the dashboard the entry must read **Payment
+confirmed**, Fee **USD 5.00**, Payment **PayPal**, and Receipt must be the
+PayPal capture id. Cross-check that capture id, amount and currency in the
+PayPal dashboard. They must match exactly.
+
+**Step 3 — Switch to M-Pesa must refuse it.** Run the Switch to M-Pesa action
+against this confirmed record. It must refuse, point to the reconciliation
+tools, and leave the record untouched. This is the captured-order branch that
+only unit tests cover today.
+
+**Step 4 — a second, disposable registration.** Register again, choose PayPal,
+then close the PayPal window without paying. The entry stays pending holding an
+uncaptured order. Run Switch to M-Pesa: it must release the order, set the
+record to M-Pesa and KES 500, and record `abandonedPaypalOrderId`. Then Confirm
+payment must work, where before the switch it was refused. **Cancel this record
+when the check is done** — it is a test entry, unlike step 1's.
+
+**Step 5 — the export.** Export Excel and check the currency, amount, payment
+method, and the PayPal order and capture id columns for both records.
+
+**What is deliberately not done:** no refund. Step 1 is a real payment for a
+real place in the race. Note that a refund would not write back to Firestore in
+any case — `paypalWebhook` handles capture events only — so any future refund
+has to be reflected by an admin using `unconfirmRaceRegistration`.
 
 ---
 
@@ -312,9 +378,10 @@ All in `src/app/EventRegistrationsDashboard.tsx`.
    `isMatchingRaceCapture`. Do not loosen either.
 5. **Auto-confirmation writes money state from a public endpoint.** Intended, and
    well guarded, but the highest-value code in the change.
-6. **Refunds are invisible to the dashboard.** A refunded registration still reads
-   "Payment confirmed" until an admin unconfirms it — true for the test record and
-   any future refund.
+6. **Refunds are invisible to the dashboard.** `paypalWebhook` handles capture
+   events only, so a refunded registration still reads "Payment confirmed" until
+   an admin unconfirms it. The live test makes no refund, but this applies to
+   every refund the Foundation makes later.
 7. **Currency mixing is a one-line mistake.** The Summary totals and the export
    are where a stray `reduce` could add USD to KES. Group by currency first, sum
    inside the group, never render a combined figure.
