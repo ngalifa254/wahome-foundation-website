@@ -10,8 +10,8 @@ import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, ty
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
-import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
-import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
+import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
@@ -269,6 +269,31 @@ export const registerEvent = onCall({
     throw new HttpsError("invalid-argument", "Please choose a valid registration package.");
   }
   const tierFeeKes = tierPricing?.kes ?? 0;
+
+  /*
+   * Which payment rail the participant chose. This only selects the price
+   * column and the confirmation path; the amount itself is always derived from
+   * the stored tier, never from the browser.
+   *
+   * An absent value means M-Pesa, which is what every registration was before
+   * PayPal existed. Treating it as a default rather than an error keeps a
+   * visitor on a stale cached bundle from losing their registration during a
+   * deploy. A value that is present but not one of the two literals is still
+   * rejected.
+   *
+   * Beneficiary-school students pay nothing, so they get no method, no
+   * currency and no amount, exactly as before.
+   */
+  const requestedMethod = data.paymentMethod ?? "mpesa";
+  if (requestedMethod !== "mpesa" && requestedMethod !== "paypal") {
+    throw new HttpsError("invalid-argument", "Please choose how you would like to pay.");
+  }
+  const paymentMethod = isBeneficiaryStudent ? null : requestedMethod;
+  const paymentCurrency = paymentMethod === "paypal" ? "USD" : paymentMethod === "mpesa" ? "KES" : null;
+  const paymentAmount = paymentMethod === "paypal" ?
+    (tierPricing?.usd ?? 0) :
+    paymentMethod === "mpesa" ? tierFeeKes : 0;
+
   const beneficiarySchoolName = isBeneficiaryStudent ? requiredText(data, "beneficiarySchoolName", 150) : null;
   const schoolRepresentativeName = isBeneficiaryStudent ? requiredText(data, "schoolRepresentativeName", 150) : null;
   const schoolRepresentativeEmail = isBeneficiaryStudent ? validateEmail(data.schoolRepresentativeEmail) : null;
@@ -341,14 +366,23 @@ export const registerEvent = onCall({
     privacyNoticeVersion,
     futureEventUpdates: data.futureEventUpdates,
     feeKes: tierFeeKes,
+    currency: paymentCurrency,
+    amount: paymentAmount,
     paymentStatus: "pending",
     paymentReference: `WF${randomBytes(5).toString("hex").toUpperCase()}`,
-    paymentMethod: null,
+    paymentMethod,
     paymentProvider: null,
     paidAt: null,
   });
 
-  return {registrationId: registration.id, paymentStatus: "pending" as const, feeKes: tierFeeKes};
+  return {
+    registrationId: registration.id,
+    paymentStatus: "pending" as const,
+    feeKes: tierFeeKes,
+    paymentMethod,
+    currency: paymentCurrency,
+    amount: paymentAmount,
+  };
 });
 
 // A donor reports an M-Pesa Paybill payment. It is stored as pending and only counts as received once staff verify it.
@@ -1127,11 +1161,21 @@ export const startRacePayPalOrder = onCall({
     await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
     throw new HttpsError("failed-precondition", "This registration package does not have a PayPal price.");
   }
-  if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string" && registration.paypalOrderId) {
-    if (registration.paypalOrderAmountUsd === pricing.usd) {
-      return {orderId: registration.paypalOrderId, amountUsd: pricing.usd, paymentStatus: "pending" as const};
-    }
-    throw new HttpsError("failed-precondition", "This saved PayPal order has no matching package price. Ask the Foundation to verify it before starting checkout again.");
+  /*
+   * A saved order is reused only while its amount still matches the tier
+   * price. Once the price moves, the saved order is abandoned and a fresh one
+   * is created below instead of failing the checkout. PayPal's idempotency key
+   * carries the price, so a new price produces a new key and a genuinely new
+   * order rather than a duplicate of the stale one. Nothing is lost: an order
+   * that was never captured took no money.
+   */
+  if (
+    registration.paymentProvider === "paypal" &&
+    typeof registration.paypalOrderId === "string" &&
+    registration.paypalOrderId &&
+    registration.paypalOrderAmountUsd === pricing.usd
+  ) {
+    return {orderId: registration.paypalOrderId, amountUsd: pricing.usd, paymentStatus: "pending" as const};
   }
   let created;
   try {
@@ -1198,7 +1242,13 @@ export const captureRacePayPalOrder = onCall({
       });
       const capture = capturedOrder?.purchase_units?.[0]?.payments?.captures?.[0];
       const reference = capturedOrder?.purchase_units?.[0]?.reference_id;
-      return capture ? {...capture, reference_id: reference} : null;
+      // The payer email sits on the order, not the capture, so carry it across.
+      // It takes no part in verification; it is stored so staff can trace a refund.
+      return capture ? {
+        ...capture,
+        reference_id: reference,
+        payer_email: capturedOrder?.payer?.email_address,
+      } : null;
     }, expectedUsd);
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
@@ -1210,17 +1260,36 @@ export const captureRacePayPalOrder = onCall({
     throw new HttpsError("unavailable", "PayPal could not confirm this registration payment right now. Please try again.");
   }
   const capture = verifiedCapture.capture;
+  const capturedUsd = verifiedCapture.paymentFields.feeUsd;
   await registrationRef.update({
     ...verifiedCapture.paymentFields,
     paymentStatus: "verified",
+    paymentMethod: "paypal",
+    // The record's money of record: what PayPal actually captured, in its own
+    // currency. feeKes stays the tier list price and is never added to this.
+    currency: "USD",
+    amount: capturedUsd,
+    paypalCaptureId: capture?.id || null,
+    payerEmail: verifiedCapture.payerEmail,
     paymentReceipt: capture?.id || orderId,
     paidAt: FieldValue.serverTimestamp(),
     paymentError: FieldValue.delete(),
   });
-  return {paymentStatus: "verified" as const, paymentReceipt: capture?.id || orderId};
+  return {
+    paymentStatus: "verified" as const,
+    paymentReceipt: capture?.id || orderId,
+    currency: "USD" as const,
+    amount: capturedUsd,
+  };
 });
 
+/*
+ * Staff only. The public checkout never needs this: captureRacePayPalOrder
+ * returns the status directly. Left open, it lets anyone holding a
+ * registration id read whether that registration was paid and its receipt.
+ */
 export const getRacePaymentStatus = onCall(async (request) => {
+  await requirePaymentAdmin(request.auth?.uid);
   const data = request.data as Record<string, unknown> | null;
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The registration reference is invalid.");
@@ -1233,6 +1302,86 @@ export const getRacePaymentStatus = onCall(async (request) => {
     paymentStatus: details.paymentStatus || "pending",
     paymentReceipt: details.paymentReceipt || null,
   };
+});
+
+/*
+ * Releases an abandoned PayPal order so the entry can be paid by M-Pesa.
+ *
+ * A participant who starts PayPal checkout and gives up leaves a registration
+ * holding a PayPal order it will never pay. confirmRaceRegistration refuses
+ * such a record on purpose, because marking it paid while an uncaptured order
+ * exists could hide a real payment. This is the way out: it asks PayPal
+ * whether that order ever took money, and only if it did not does it release
+ * the order and put the record back on the M-Pesa rail, after which the
+ * ordinary Confirm payment action works.
+ *
+ * The order id is kept in abandonedPaypalOrderId rather than thrown away, so
+ * the trail from a later PayPal query back to this registration survives.
+ *
+ * If PayPal cannot be reached, or does not recognise the order, nothing is
+ * changed. Guessing "probably unpaid" from a failed lookup is exactly the
+ * mistake this action exists to prevent.
+ */
+export const switchRaceRegistrationToMpesa = onCall({
+  secrets: [paypalClientId, paypalClientSecret],
+  timeoutSeconds: 30,
+}, async (request) => {
+  await requirePaymentAdmin(request.auth?.uid);
+  const adminUid = request.auth?.uid ?? "";
+  const data = request.data as Record<string, unknown> | null;
+  const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
+  if (!registrationId) throw new HttpsError("invalid-argument", "The race registration reference is invalid.");
+
+  const registrationRef = db.collection("eventRegistrations").doc(registrationId);
+  const snapshot = await registrationRef.get();
+  const registration = snapshot.data();
+  if (!snapshot.exists || registration?.eventSlug !== eventSlug) {
+    throw new HttpsError("not-found", "We could not find this race registration.");
+  }
+  if (registration.paymentStatus === "verified") {
+    throw new HttpsError("failed-precondition", "This registration is already paid. There is nothing to switch.");
+  }
+  const orderId = typeof registration.paypalOrderId === "string" ? registration.paypalOrderId : "";
+  if (!orderId) {
+    throw new HttpsError("failed-precondition", "This registration has no PayPal order to release.");
+  }
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  if (!pricing) {
+    throw new HttpsError("failed-precondition", "This registration package has no M-Pesa price.");
+  }
+
+  let order;
+  try {
+    order = await getPayPalOrder({
+      clientId: paypalClientId.value(),
+      clientSecret: paypalClientSecret.value(),
+      amount: expectedRaceCaptureUsd(registration),
+      currency: donationCurrency,
+      reference: registrationId,
+      description: "Miles for Minds Run 2027 registration",
+    }, orderId, paypalMode.value());
+  } catch (error) {
+    console.error("PayPal race order lookup failed", error instanceof Error ? error.message : "unknown error");
+    throw new HttpsError("unavailable", "PayPal could not confirm whether this order was paid, so nothing was changed. Try again, or use the PayPal reconciliation tools.");
+  }
+
+  if (paypalOrderHasPayment(order)) {
+    throw new HttpsError("failed-precondition", "This PayPal order has already taken a payment. Use the PayPal reconciliation tools to record it instead of switching to M-Pesa.");
+  }
+
+  await registrationRef.update({
+    paymentMethod: "mpesa",
+    paymentProvider: "mpesa",
+    currency: "KES",
+    amount: pricing.kes,
+    abandonedPaypalOrderId: orderId,
+    paypalOrderId: FieldValue.delete(),
+    paypalOrderAmountUsd: FieldValue.delete(),
+    switchedToMpesaAt: FieldValue.serverTimestamp(),
+    switchedToMpesaBy: adminUid,
+    paymentError: FieldValue.delete(),
+  });
+  return {paymentMethod: "mpesa" as const, currency: "KES" as const, amount: pricing.kes};
 });
 
 export const confirmRaceRegistration = onCall(async (request) => {
@@ -1253,10 +1402,30 @@ export const confirmRaceRegistration = onCall(async (request) => {
   if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string") {
     throw new HttpsError("failed-precondition", "This registration has an existing PayPal order. Verify that payment through the PayPal reconciliation tools.");
   }
+  /*
+   * An admin confirmation means the M-Pesa Paybill payment was found on the
+   * statement, so the record is stamped with the rail and the tier's KES price
+   * rather than the old "admin_confirmed" label. That also corrects a record
+   * left reading as PayPal by an abandoned checkout.
+   *
+   * A registration already verified by PayPal never reaches here: the early
+   * return above leaves PayPal's own currency and amount untouched.
+   *
+   * Beneficiary-school students pay nothing, so they keep school_sponsored
+   * with no currency and no amount.
+   *
+   * The amount is the tier list price, which is what was asked for, not a
+   * reading of the statement. M-Pesa does not report the paid figure back to
+   * us, so an under- or over-payment is not visible here.
+   */
+  const schoolSponsored = registration.registrationTier === "Beneficiary school student";
+  const confirmedPricing = getRaceTierPricing(registration.registrationTier);
   await registrationRef.update({
     paymentStatus: "verified",
-    paymentMethod: registration.registrationTier === "Beneficiary school student" ? "school_sponsored" : "admin_confirmed",
-    paidAt: registration.registrationTier === "Beneficiary school student" ? null : FieldValue.serverTimestamp(),
+    paymentMethod: schoolSponsored ? "school_sponsored" : "mpesa",
+    currency: schoolSponsored ? null : "KES",
+    amount: schoolSponsored ? 0 : (confirmedPricing?.kes ?? registration.feeKes ?? 0),
+    paidAt: schoolSponsored ? null : FieldValue.serverTimestamp(),
     adminConfirmedAt: FieldValue.serverTimestamp(),
     adminConfirmedBy: request.auth.uid,
   });
@@ -1435,6 +1604,41 @@ export const listEventRegistrations = onCall(async (request) => {
         storedCategory === "5k" || storedCategory === "5k_run_walk" || storedCategory === "5KM Run/Walk" ? "5KM Run/Walk" :
           "Children's Fun Run";
 
+    /*
+     * One place where old and new records are made to agree, so the table, the
+     * payment filter, the Summary totals and the Excel export all read the
+     * same values. Nothing downstream re-derives any of this.
+     *
+     * Registrations written before PayPal existed carry no paymentMethod,
+     * currency or amount. "admin_confirmed" was the old label for a Paybill
+     * payment found on the statement by staff, so it now reads as M-Pesa. A
+     * record with nothing at all also reads as M-Pesa, which is what every
+     * paid registration was before this change.
+     *
+     * A record left with paymentProvider "paypal" by an abandoned checkout
+     * reads as PayPal until it is either captured or confirmed by an admin.
+     */
+    const storedMethod = typeof data.paymentMethod === "string" ? data.paymentMethod : "";
+    const storedProvider = typeof data.paymentProvider === "string" ? data.paymentProvider : "";
+    const schoolSponsored = storedMethod === "school_sponsored" ||
+      data.registrationTier === "Beneficiary school student";
+    const paymentMethod = schoolSponsored ? "school_sponsored" :
+      storedMethod === "paypal" || storedProvider === "paypal" ? "paypal" :
+        "mpesa";
+
+    /*
+     * The currency each figure is in. Beneficiary-school entries are free and
+     * get none, so the dashboard shows "Free" rather than a zero with a badge.
+     * KES and USD amounts are never converted and never added together.
+     */
+    const feeKes = typeof data.feeKes === "number" ? data.feeKes : null;
+    const feeUsd = typeof data.feeUsd === "number" ? data.feeUsd : null;
+    const currency = typeof data.currency === "string" && data.currency ? data.currency :
+      schoolSponsored ? "" :
+        paymentMethod === "paypal" ? "USD" : "KES";
+    const amount = typeof data.amount === "number" ? data.amount :
+      currency === "USD" ? feeUsd : feeKes;
+
     return {
       id: document.id,
       fullName: data.participantName || data.fullName || "Anonymous Participant",
@@ -1442,8 +1646,10 @@ export const listEventRegistrations = onCall(async (request) => {
       gender: data.gender === "male" || data.gender === "female" ? data.gender : "",
       category,
       registrationTier: typeof data.registrationTier === "string" ? data.registrationTier : "Legacy registration",
-      feeKes: typeof data.feeKes === "number" ? data.feeKes : null,
-      feeUsd: typeof data.feeUsd === "number" ? data.feeUsd : null,
+      feeKes,
+      feeUsd,
+      currency,
+      amount,
       beneficiarySchoolName: typeof data.beneficiarySchoolName === "string" ? data.beneficiarySchoolName : "",
       schoolRepresentativeName: typeof data.schoolRepresentativeName === "string" ? data.schoolRepresentativeName : "",
       schoolRepresentativeEmail: typeof data.schoolRepresentativeEmail === "string" ? data.schoolRepresentativeEmail : "",
@@ -1451,8 +1657,10 @@ export const listEventRegistrations = onCall(async (request) => {
       email: data.contactEmail || data.email || "",
       phone: data.contactPhone || data.phone || "",
       paymentStatus: data.paymentStatus || "pending",
-      paymentMethod: data.paymentMethod || data.paymentProvider || "",
+      paymentMethod,
       paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
+      paypalCaptureId: typeof data.paypalCaptureId === "string" ? data.paypalCaptureId : "",
+      abandonedPaypalOrderId: typeof data.abandonedPaypalOrderId === "string" ? data.abandonedPaypalOrderId : "",
       paymentReceipt: data.paymentReceipt || "",
       paymentError: typeof data.paymentError === "string" ? data.paymentError : "",
       registrationStatus: data.registrationStatus === "cancelled" ? "cancelled" : "active",

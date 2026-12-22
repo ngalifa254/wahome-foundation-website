@@ -1,7 +1,7 @@
 export const RACE_REGISTRATION_PRICING = {
-  Regular: {kes: 500, usd: 4},
-  VIP: {kes: 1000, usd: 8},
-  VVIP: {kes: 1500, usd: 12},
+  Regular: {kes: 500, usd: 5},
+  VIP: {kes: 1000, usd: 10},
+  VVIP: {kes: 1500, usd: 15},
 } as const;
 
 export type PaidRaceTier = keyof typeof RACE_REGISTRATION_PRICING;
@@ -13,6 +13,13 @@ export interface RacePayPalCapture {
   custom_id?: string;
   amount?: {currency_code?: string; value?: string};
   supplementary_data?: {related_ids?: {order_id?: string}};
+  /**
+   * The payer's PayPal email. It travels on the order, not the capture, so the
+   * caller copies it across before handing the capture to verifyRacePayment.
+   * Never part of the match decision: it is stored so staff can trace a refund
+   * or a dispute back to the payer.
+   */
+  payer_email?: string;
 }
 
 export interface RacePayPalOrderInput {
@@ -91,6 +98,32 @@ export function isLegacyRaceOrder(registration: {
 }
 
 /**
+ * Whether a PayPal order has taken any money.
+ *
+ * True when PayPal reports the order COMPLETED, or when any purchase unit
+ * carries a capture. An order that has taken money must never be discarded:
+ * releasing it would lose the only link between that payment and the
+ * registration, so a caller has to send the admin to reconciliation instead.
+ *
+ * Structurally typed, so this module keeps its promise of having no imports.
+ * @param {object} order The order as PayPal returned it.
+ * @return {boolean} True when the order has a capture or is completed.
+ */
+export function paypalOrderHasPayment(order: {
+  status?: string;
+  purchase_units?: Array<{payments?: {captures?: unknown[]}} | undefined>;
+} | null | undefined): boolean {
+  if (!order) return false;
+  const status = typeof order.status === "string" ?
+    order.status.toUpperCase() :
+    "";
+  if (status === "COMPLETED") return true;
+  return (order.purchase_units ?? []).some(
+    (unit) => (unit?.payments?.captures?.length ?? 0) > 0,
+  );
+}
+
+/**
  * Returns the USD amount a capture of this registration's order must equal.
  * Legacy orders were all created at 8.00; newer orders use the tier price.
  * @param {object} registration The stored registration fields.
@@ -147,7 +180,8 @@ export function isMatchingRaceCapture(
  * @param {Function} captureWithPayPal Captures the order with PayPal.
  * @param {string} [expectedUsd] The amount the capture must equal; defaults
  *   to the tier price.
- * @return {Promise<object>} The capture and the verified payment fields.
+ * @return {Promise<object>} The capture, the verified payment fields, and the
+ *   payer's email when PayPal supplied one.
  */
 export async function verifyRacePayment(
   tier: unknown,
@@ -160,6 +194,7 @@ export async function verifyRacePayment(
 ): Promise<{
   capture: RacePayPalCapture;
   paymentFields: {feeKes: number; feeUsd: number};
+  payerEmail: string | null;
 }> {
   const pricing = getRaceTierPricing(tier);
   if (!pricing) throw new Error(NOT_ELIGIBLE_MESSAGE);
@@ -180,6 +215,9 @@ export async function verifyRacePayment(
   return {
     capture,
     paymentFields: verifiedRacePaymentFields(tier, capture.amount!.value!),
+    payerEmail: typeof capture.payer_email === "string" && capture.payer_email ?
+      capture.payer_email :
+      null,
   };
 }
 

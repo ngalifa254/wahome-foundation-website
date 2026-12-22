@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase"; // Uses existing functions export from lib/firebase.ts
+import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
+import { formatKes, formatUsdAmount, tierKes, tierPriceShort, tierUsd } from "../lib/racePricing";
 
 export type Category = "Children's Fun Run" | "5KM Run/Walk" | "10KM Run" | "21KM Half Marathon";
 type RegistrationTier = "Regular" | "VIP" | "VVIP" | "Beneficiary school student";
+type PaymentMethod = "mpesa" | "paypal";
 type Gender = "male" | "female";
 type GuardianRelationship = "parent" | "legal_guardian" | "other";
 
@@ -25,6 +28,7 @@ interface RegisterEventPayload {
   contactPhone: string;
   privacyNoticeAccepted: boolean;
   futureEventUpdates: boolean;
+  paymentMethod: PaymentMethod;
   turnstileToken: string;
 }
 
@@ -32,13 +36,44 @@ interface RegisterEventResponse {
   registrationId: string;
   paymentStatus: "pending";
   feeKes?: number;
+  currency?: string | null;
+  amount?: number;
+}
+
+interface StartPayPalOrderResponse {
+  orderId: string;
+  amountUsd: number;
+}
+
+interface CapturePayPalOrderResponse {
+  paymentStatus: "verified";
+  paymentReceipt: string;
+  currency: "USD";
+  amount: number;
 }
 
 export interface RegistrationConfirmation {
   registrationId: string;
   category: Category;
   tier: RegistrationTier;
+  /** How the entry fee is being paid. Free school entries are school_sponsored. */
+  paymentMethod: "mpesa" | "paypal" | "school_sponsored";
+  /** Only a verified PayPal capture arrives here as verified. */
+  paymentStatus: "pending" | "verified";
+  /** The currency of amount. Empty for a free entry. */
+  currency: "KES" | "USD" | "";
+  /** The figure to pay or paid, in currency. Never a sum across currencies. */
+  amount: number;
+  /** The PayPal capture id, once paid. */
+  paymentReceipt?: string;
+  /** The tier's shilling list price, kept for the M-Pesa Paybill steps. */
   feeKes: number;
+}
+
+/** A submitted registration waiting for its PayPal payment. */
+interface PendingPayPalPayment {
+  confirmation: RegistrationConfirmation;
+  amountUsd: number;
 }
 
 declare global {
@@ -75,6 +110,14 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
     schoolRepresentativeName: "",
   });
 
+  /*
+   * M-Pesa is the default, unlike the donation modal, which opens on PayPal.
+   * Most participants are in Kenya and pay by Paybill; PayPal is here for
+   * supporters abroad.
+   */
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("mpesa");
+  const [pendingPayPal, setPendingPayPal] = useState<PendingPayPalPayment | null>(null);
+  const [paymentError, setPaymentError] = useState("");
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState("");
@@ -84,6 +127,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const participantIsMinor = formData.age !== "" && Number(formData.age) < 18;
   const isBeneficiaryStudent = formData.registrationTier === "Beneficiary school student";
+  const selectedTierUsd = tierUsd(formData.registrationTier);
 
   useEffect(() => {
     if (!turnstileSiteKey || !turnstileContainer.current) return;
@@ -157,16 +201,41 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         contactPhone: formData.phone,
         privacyNoticeAccepted: formData.agreedToTerms,
         futureEventUpdates: formData.optInMarketing,
+        paymentMethod: isBeneficiaryStudent ? "mpesa" : paymentMethod,
         turnstileToken,
       });
 
-      const tierFees: Record<RegistrationTier, number> = { Regular: 500, VIP: 1000, VVIP: 1500, "Beneficiary school student": 0 };
-      onRegistered?.({
+      /*
+       * The server is the authority on the fee. This falls back to the shared
+       * price table only if an older deployment answers without the figure.
+       */
+      const feeKes = typeof result.data.feeKes === "number" ?
+        result.data.feeKes :
+        tierKes(formData.registrationTier);
+      const payingWithPayPal = !isBeneficiaryStudent && paymentMethod === "paypal";
+      const amountUsd = selectedTierUsd ?? 0;
+      const confirmation: RegistrationConfirmation = {
         registrationId: result.data.registrationId,
         category: formData.category,
         tier: formData.registrationTier,
-        feeKes: typeof result.data.feeKes === "number" ? result.data.feeKes : tierFees[formData.registrationTier],
-      });
+        paymentMethod: isBeneficiaryStudent ? "school_sponsored" : paymentMethod,
+        paymentStatus: "pending",
+        currency: isBeneficiaryStudent ? "" : payingWithPayPal ? "USD" : "KES",
+        amount: payingWithPayPal ? amountUsd : feeKes,
+        feeKes,
+      };
+
+      /*
+       * The registration is saved either way. A PayPal participant now pays in
+       * this same dialog; the entry stays pending until the capture verifies,
+       * so closing the dialog costs them nothing but the payment.
+       */
+      if (payingWithPayPal) {
+        setPendingPayPal({ confirmation, amountUsd });
+        setPaymentError("");
+      } else {
+        onRegistered?.(confirmation);
+      }
       setFormData({
         fullName: "", age: "", gender: "", category: "21KM Half Marathon", registrationTier: "Regular", email: "", phone: "",
         agreedToTerms: false, optInMarketing: false, guardianName: "",
@@ -184,6 +253,115 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       setLoading(false);
     }
   };
+
+  const handleCreatePayPalOrder = async (): Promise<string> => {
+    if (!functions || !pendingPayPal) throw new Error("PayPal checkout is unavailable right now.");
+    setPaymentError("");
+    const startOrder = httpsCallable<{ registrationId: string }, StartPayPalOrderResponse>(
+      functions,
+      "startRacePayPalOrder",
+    );
+    const result = await startOrder({ registrationId: pendingPayPal.confirmation.registrationId });
+    return result.data.orderId;
+  };
+
+  const handlePayPalApproval = async (data: { orderID: string }) => {
+    if (!functions || !pendingPayPal) return;
+    setPaymentError("");
+    try {
+      const captureOrder = httpsCallable<
+        { registrationId: string; orderId: string },
+        CapturePayPalOrderResponse
+      >(functions, "captureRacePayPalOrder");
+      const result = await captureOrder({
+        registrationId: pendingPayPal.confirmation.registrationId,
+        orderId: data.orderID,
+      });
+      /*
+       * Only the server's verified capture marks a registration paid, and only
+       * the amount it reports is shown. Nothing here decides either.
+       */
+      onRegistered?.({
+        ...pendingPayPal.confirmation,
+        paymentStatus: result.data.paymentStatus,
+        paymentReceipt: result.data.paymentReceipt,
+        currency: "USD",
+        amount: typeof result.data.amount === "number" ? result.data.amount : pendingPayPal.amountUsd,
+      });
+      setPendingPayPal(null);
+    } catch (cause) {
+      console.error("PayPal race capture error:", cause);
+      setPaymentError(cause instanceof Error ?
+        cause.message :
+        "PayPal could not confirm this payment. Please try again.");
+    }
+  };
+
+  const handlePayPalError = (cause: unknown) => {
+    console.error("PayPal checkout error:", cause);
+    setPaymentError("PayPal checkout could not start. Please try again, or contact the Foundation with your registration reference.");
+  };
+
+  /*
+   * The payment step. The registration already exists and is pending, so this
+   * is only about paying for it: the form fields are gone and the reference is
+   * shown first, in case the participant leaves to pay another way.
+   */
+  if (pendingPayPal) {
+    const { confirmation, amountUsd } = pendingPayPal;
+    return (
+      <div className="w-full">
+        <div className="relative mb-6">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
+            <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Registration saved</span>
+          </div>
+          <h2 className="mt-3 text-2xl font-black tracking-tight text-slate-900 md:text-3xl">
+            Pay your {confirmation.tier} entry fee
+          </h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Reference: <strong>{confirmation.registrationId}</strong>. Keep this. Your place is saved and stays pending until this payment is confirmed.
+          </p>
+        </div>
+
+        <div className="space-y-4 px-6 pb-6 md:px-8 md:pb-8">
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>{confirmation.category}</span>
+              <span className="font-semibold text-slate-900">{confirmation.tier}</span>
+            </div>
+            <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
+              <span>Amount due</span>
+              <span>{formatUsdAmount(amountUsd)}</span>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-500">
+            Charged in US dollars. You can pay with your PayPal account or an available card at checkout.
+          </p>
+
+          {paymentError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
+
+          <PayPalCheckoutButton
+            createOrder={handleCreatePayPalOrder}
+            onApprove={handlePayPalApproval}
+            onError={handlePayPalError}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              onRegistered?.(confirmation);
+              setPendingPayPal(null);
+            }}
+            className="w-full rounded-2xl border-2 border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            I will pay later
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">
@@ -267,13 +445,21 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             </select>
           </div>
 
-          <div>
+          {/*
+            * The option labels carry the prices and nothing else. What each
+            * tier includes is listed on the page beside this form and on the
+            * registration-type cards, and a select cannot wrap: with the
+            * benefits spelled out here the price was cut off at the narrower
+            * widths. The field spans two columns so the longest option still
+            * fits whole.
+            */}
+          <div className="md:col-span-2">
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Race registration type *</label>
             <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
-              <option value="Regular">Regular — KES 500 (entry ticket)</option>
-              <option value="VIP">VIP — KES 1,000 (ticket, medal, VIP tent access)</option>
-              <option value="VVIP">VVIP — KES 1,500 (ticket, medal, T-Shirt, sponsor lounge)</option>
-              <option value="Beneficiary school student">Beneficiary school student — Free</option>
+              <option value="Regular">Regular · {tierPriceShort("Regular")}</option>
+              <option value="VIP">VIP · {tierPriceShort("VIP")}</option>
+              <option value="VVIP">VVIP · {tierPriceShort("VVIP")}</option>
+              <option value="Beneficiary school student">Beneficiary school student · Free</option>
             </select>
           </div>
 
@@ -376,6 +562,42 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             <span>I would like to receive information about future Wahome Foundation events (optional).</span>
           </label>
         </div>
+
+        {/*
+          * The same two-way toggle as the donation modal in App.tsx, copied
+          * rather than shared, down to its colours: the Foundation blue when
+          * selected, white when not. Extracting it would mean editing App.tsx,
+          * which holds every public page; a short duplicate is the cheaper
+          * risk. Keep the two in step by hand if the styling changes.
+          */}
+        {!isBeneficiaryStudent && (
+          <div className="space-y-2 pt-2">
+            <span className="block text-xs font-bold uppercase tracking-wider text-slate-700">How would you like to pay?</span>
+            <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-xl border border-[#2C6E9E] p-1">
+              {(["mpesa", "paypal"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={paymentMethod === option}
+                  onClick={() => {
+                    setPaymentMethod(option);
+                    setPaymentError("");
+                  }}
+                  className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${paymentMethod === option ? "bg-[#2C6E9E] text-white" : "bg-white text-[#2C6E9E] hover:bg-[#F1F4F7]"}`}
+                >
+                  {option === "paypal" ? "PayPal or card" : "M-Pesa"}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">
+              {paymentMethod === "paypal" ?
+                selectedTierUsd === null ?
+                  "This registration type has no online price." :
+                  `You will pay ${formatUsdAmount(selectedTierUsd)} by PayPal or card on the next step. Your entry is confirmed as soon as the payment goes through.` :
+                `Pay ${formatKes(tierKes(formData.registrationTier))} by M-Pesa Paybill after submitting. Your entry stays pending until the Foundation confirms the payment.`}
+            </p>
+          </div>
+        )}
 
         {turnstileSiteKey ? (
           <div>
