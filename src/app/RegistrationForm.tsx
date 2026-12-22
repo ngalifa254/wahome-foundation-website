@@ -92,7 +92,7 @@ declare global {
   }
 }
 
-export default function RegistrationForm({ initialCategory = "21KM Half Marathon", initialTier = "Regular", onRegistered }: { initialCategory?: Category; initialTier?: Exclude<RegistrationTier, "Beneficiary school student">; onRegistered?: (confirmation: RegistrationConfirmation) => void }) {
+export default function RegistrationForm({ initialCategory = "21KM Half Marathon", initialTier = "Regular", onRegistered, onPaymentStepChange }: { initialCategory?: Category; initialTier?: Exclude<RegistrationTier, "Beneficiary school student">; onRegistered?: (confirmation: RegistrationConfirmation) => void; onPaymentStepChange?: (pending: RegistrationConfirmation | null) => void }) {
   const [formData, setFormData] = useState({
     fullName: "",
     age: "",
@@ -122,6 +122,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState("");
   const [error, setError] = useState("");
+  const stepRef = useRef<HTMLDivElement>(null);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
@@ -162,6 +163,35 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       turnstileWidgetId.current = null;
     };
   }, [turnstileSiteKey]);
+
+  /*
+   * The dialog scrolls, and submitting happens at its foot. Without this the
+   * payment step would open already scrolled to the bottom, with the heading
+   * and the amount above the fold. Scroll whichever ancestor is doing the
+   * scrolling back to the top whenever the step changes.
+   */
+  useEffect(() => {
+    let element: HTMLElement | null = stepRef.current;
+    while (element) {
+      const overflowY = window.getComputedStyle(element).overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight) {
+        element.scrollTop = 0;
+        return;
+      }
+      element = element.parentElement;
+    }
+  }, [pendingPayPal]);
+
+  /*
+   * Tell the dialog when the payment step is open, so that closing the dialog
+   * without paying can show the participant their reference and how to pay,
+   * rather than dropping a saved but unpaid registration silently. Deliberately
+   * no cleanup on unmount: the dialog replaces this form with that notice, and
+   * a cleanup call would wipe the very thing it needs to show.
+   */
+  useEffect(() => {
+    onPaymentStepChange?.(pendingPayPal ? pendingPayPal.confirmation : null);
+  }, [pendingPayPal]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -310,7 +340,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
   if (pendingPayPal) {
     const { confirmation, amountUsd } = pendingPayPal;
     return (
-      <div className="w-full">
+      <div className="w-full" ref={stepRef}>
         <div className="relative mb-6">
           <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
             <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
@@ -347,42 +377,44 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             onApprove={handlePayPalApproval}
             onError={handlePayPalError}
           />
-
-          <button
-            type="button"
-            onClick={() => {
-              onRegistered?.(confirmation);
-              setPendingPayPal(null);
-            }}
-            className="w-full rounded-2xl border-2 border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            I will pay later
-          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full" ref={stepRef}>
       {/* Header */}
-      <div className="relative mb-8">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
-          <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-          <span>Participant Registration</span>
-        </div>
-        <h2 className="mt-3 text-3xl font-black tracking-tight text-slate-900 md:text-4xl">
+      <div className="relative mb-2">
+        <h2 className="text-2xl font-black tracking-tight text-slate-900 md:text-3xl">
           Take your place at the start
         </h2>
-        <p className="mt-2 text-sm text-slate-600">
-          Registration fee depends on your selected tier. Paid registrations remain pending until an administrator confirms payment; beneficiary school students register free through a school representative.
+        {/*
+          * One line, deliberately. When a payment is confirmed is explained
+          * where the participant chooses how to pay, and in the note beside
+          * this form, so repeating it here only cost height.
+          */}
+        <p className="mt-1.5 text-sm text-slate-600">
+          Beneficiary school students register free through a school representative.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5 p-6 md:p-8">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {/*
+        * The dialog is only ~615px tall on a 1366x768 laptop, so the form is
+        * kept compact enough that the payment choice and Submit are both in
+        * view when it opens. Font sizes are unchanged; the space between
+        * things is what gives.
+        */}
+      <form onSubmit={handleSubmit} className="space-y-3 px-6 pb-5 pt-1 md:px-8 md:pb-6 md:pt-1">
+        {/*
+          * One three-column grid for every field, so the boxes line up and
+          * each is the same width: name / age / gender, then category /
+          * registration type / email, then phone. Two columns on a tablet,
+          * one on a phone.
+          */}
+        <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 md:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               Participant full name <span className="text-emerald-600">*</span>
             </label>
             <input
@@ -390,13 +422,13 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               required
               value={formData.fullName}
               onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
               placeholder="John Doe"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               Participant age (years) <span className="text-emerald-600">*</span>
             </label>
             <input
@@ -406,12 +438,12 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               max="120"
               value={formData.age}
               onChange={(e) => setFormData({ ...formData, age: e.target.value })}
-              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
               placeholder="36"
             />
           </div>
           <div>
-            <label htmlFor="participant-gender" className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label htmlFor="participant-gender" className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               Gender <span className="text-emerald-600">*</span>
             </label>
             <select
@@ -419,24 +451,22 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               required
               value={formData.gender}
               onChange={(e) => setFormData({ ...formData, gender: e.target.value as Gender | "" })}
-              className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
             >
               <option value="" disabled>Select gender</option>
               <option value="male">Male</option>
               <option value="female">Female</option>
             </select>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               Category <span className="text-emerald-600">*</span>
             </label>
             <select
               value={formData.category}
               onChange={(e) => setFormData({ ...formData, category: e.target.value as Category })}
-              className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
             >
               <option value="Children's Fun Run">Children&apos;s Fun Run</option>
               <option value="5KM Run/Walk">5KM Run/Walk</option>
@@ -449,13 +479,11 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             * The option labels carry the prices and nothing else. What each
             * tier includes is listed on the page beside this form and on the
             * registration-type cards, and a select cannot wrap: with the
-            * benefits spelled out here the price was cut off at the narrower
-            * widths. The field spans two columns so the longest option still
-            * fits whole.
+            * benefits spelled out here the price was cut off.
             */}
-          <div className="md:col-span-2">
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Race registration type *</label>
-            <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">Race registration type *</label>
+            <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
               <option value="Regular">Regular · {tierPriceShort("Regular")}</option>
               <option value="VIP">VIP · {tierPriceShort("VIP")}</option>
               <option value="VVIP">VVIP · {tierPriceShort("VVIP")}</option>
@@ -465,13 +493,13 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
 
           {isBeneficiaryStudent && <div className="grid grid-cols-1 gap-4 rounded-2xl border border-blue-200 bg-blue-50/50 p-4 md:col-span-2 md:grid-cols-2 lg:col-span-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 md:col-span-2">School representative submission — one student per registration</h3>
-            <input aria-label="Beneficiary school" placeholder="Beneficiary school *" required maxLength={150} value={formData.beneficiarySchoolName} onChange={(e) => setFormData({ ...formData, beneficiarySchoolName: e.target.value })} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm" />
-            <input aria-label="School representative full name" placeholder="Representative full name *" required maxLength={150} value={formData.schoolRepresentativeName} onChange={(e) => setFormData({ ...formData, schoolRepresentativeName: e.target.value })} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm" />
+            <input aria-label="Beneficiary school" placeholder="Beneficiary school *" required maxLength={150} value={formData.beneficiarySchoolName} onChange={(e) => setFormData({ ...formData, beneficiarySchoolName: e.target.value })} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm" />
+            <input aria-label="School representative full name" placeholder="Representative full name *" required maxLength={150} value={formData.schoolRepresentativeName} onChange={(e) => setFormData({ ...formData, schoolRepresentativeName: e.target.value })} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm" />
             <p className="text-xs leading-relaxed text-slate-600 md:col-span-2 lg:col-span-3">School registrations remain pending until an administrator confirms beneficiary-school eligibility.</p>
           </div>}
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               {isBeneficiaryStudent ? "Representative email (for updates)" : "Participant email"} <span className="text-emerald-600">*</span>
             </label>
             <input
@@ -479,12 +507,12 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               required
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
               placeholder="john.doe@example.com"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
               {isBeneficiaryStudent ? "Representative phone (for updates)" : "Participant phone"} <span className="text-emerald-600">*</span>
             </label>
             <input
@@ -492,7 +520,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               required
               value={formData.phone}
               onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
+              className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
               placeholder="+254 700 000 000"
             />
           </div>
@@ -502,7 +530,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
           <fieldset className="space-y-4 rounded-2xl border border-slate-200 bg-white/70 p-4">
             <legend className="px-2 text-xs font-bold uppercase tracking-wider text-slate-700">Parent or guardian details</legend>
             <div>
-              <label htmlFor="guardian-name" className="mb-1.5 block text-xs font-bold text-slate-700">Parent or guardian full name *</label>
+              <label htmlFor="guardian-name" className="mb-1 block text-xs font-bold text-slate-700">Parent or guardian full name *</label>
               <input
                 id="guardian-name"
                 type="text"
@@ -510,17 +538,17 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                 maxLength={150}
                 value={formData.guardianName}
                 onChange={(e) => setFormData({ ...formData, guardianName: e.target.value })}
-                className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5"
+                className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5"
               />
             </div>
             <div>
-              <label htmlFor="guardian-relationship" className="mb-1.5 block text-xs font-bold text-slate-700">Relationship to participant *</label>
+              <label htmlFor="guardian-relationship" className="mb-1 block text-xs font-bold text-slate-700">Relationship to participant *</label>
               <select
                 id="guardian-relationship"
                 required
                 value={formData.guardianRelationship}
                 onChange={(e) => setFormData({ ...formData, guardianRelationship: e.target.value as GuardianRelationship })}
-                className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5"
+                className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5"
               >
                 <option value="parent">Parent</option>
                 <option value="legal_guardian">Legal guardian</option>
@@ -540,7 +568,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
           </fieldset>
         )}
 
-        <div className="space-y-3 pt-2">
+        <div className="space-y-1.5">
           <label className="flex items-start gap-3 cursor-pointer text-xs text-slate-600 select-none">
             <input
               type="checkbox"
@@ -571,7 +599,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
           * risk. Keep the two in step by hand if the styling changes.
           */}
         {!isBeneficiaryStudent && (
-          <div className="space-y-2 pt-2">
+          <div className="space-y-1.5">
             <span className="block text-xs font-bold uppercase tracking-wider text-slate-700">How would you like to pay?</span>
             <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-xl border border-[#2C6E9E] p-1">
               {(["mpesa", "paypal"] as const).map((option) => (
@@ -593,8 +621,8 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               {paymentMethod === "paypal" ?
                 selectedTierUsd === null ?
                   "This registration type has no online price." :
-                  `You will pay ${formatUsdAmount(selectedTierUsd)} by PayPal or card on the next step. Your entry is confirmed as soon as the payment goes through.` :
-                `Pay ${formatKes(tierKes(formData.registrationTier))} by M-Pesa Paybill after submitting. Your entry stays pending until the Foundation confirms the payment.`}
+                  `Pay ${formatUsdAmount(selectedTierUsd)} by PayPal or card next. Your entry is confirmed as soon as the payment clears.` :
+                `Pay ${formatKes(tierKes(formData.registrationTier))} by M-Pesa Paybill after submitting. Stays pending until the Foundation confirms it.`}
             </p>
           </div>
         )}
@@ -613,7 +641,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         <button
           type="submit"
           disabled={loading || !functions || !turnstileSiteKey || !turnstileToken}
-          className="group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-2xl bg-slate-900 px-6 py-4 text-sm font-semibold text-white shadow-xl shadow-slate-900/20 transition-all duration-200 hover:bg-slate-800 hover:shadow-slate-900/30 active:scale-[0.99] disabled:opacity-50"
+          className="group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-2xl bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white shadow-xl shadow-slate-900/20 transition-all duration-200 hover:bg-slate-800 hover:shadow-slate-900/30 active:scale-[0.99] disabled:opacity-50"
         >
           {loading ? (
             <>
