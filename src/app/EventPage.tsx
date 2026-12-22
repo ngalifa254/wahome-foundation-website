@@ -4,6 +4,7 @@ import { httpsCallable } from "firebase/functions";
 import posterImage from "@/imports/poster.jpg";
 import { functions } from "@/lib/firebase";
 import RegistrationForm, { type RegistrationConfirmation } from "./RegistrationForm";
+import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
 
 declare global {
   interface Window {
@@ -219,10 +220,27 @@ export function EventPage({
     <section className="run-hero"><div className="layout run-hero-inner"><div className="run-hero-copy"><span className="eyebrow">Move for education</span><h1>Miles for Minds:<br /><em>The Wahome Foundation Run</em></h1><p>Join us to support children’s education through the Thomas D.K. Wahome Scholarship Program.</p><div className="run-hero-details"><span><CalendarDays size={18} /> Saturday, January 9, 2027</span><span><Clock3 size={18} /> 7:00 AM</span><span><MapPin size={18} /> Mugumo Center</span></div><div className="run-hero-actions"><button type="button" className="button button-gold" onClick={openRegistration}>Register <ArrowRight size={17} /></button><button type="button" className="button button-outline" onClick={() => setActiveDialog("sponsor")}>Become a Sponsor <HeartHandshake size={17} /></button></div></div></div></section>
     {registrationConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
       <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2>Thank you for registering!</h2><p>Your {registrationConfirmation.category} registration is saved. Reference: <strong>{registrationConfirmation.registrationId}</strong></p></div></div>
-      {registrationConfirmation.feeKes > 0 ? <div className="run-payment-instructions">
+      {/*
+        * Four outcomes, and each says plainly where the entry stands:
+        * a verified PayPal payment, a PayPal entry left unpaid, an M-Pesa
+        * entry awaiting its Paybill payment, and a free school entry.
+        * Only the server marks an entry paid, so "confirmed" here can only
+        * follow a capture it verified.
+        */}
+      {registrationConfirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
+        <h3>Payment confirmed</h3>
+        <p className="run-payment-amount">{formatUsdAmount(registrationConfirmation.amount)}</p>
+        <p>Your {registrationConfirmation.tier} entry is paid and confirmed. No further payment is needed.</p>
+        {registrationConfirmation.paymentReceipt && <p className="run-payment-pending">PayPal receipt: <strong>{registrationConfirmation.paymentReceipt}</strong>. Keep this with your registration reference.</p>}
+      </div> : registrationConfirmation.paymentMethod === "paypal" ? <div className="run-payment-instructions">
+        <h3>Your {registrationConfirmation.tier} entry fee is not yet paid</h3>
+        <p className="run-payment-amount">{formatUsdAmount(registrationConfirmation.amount)}</p>
+        <p>Your place is saved. To pay, register again with this reference to hand, or contact the Foundation and quote it.</p>
+        <p className="run-payment-pending">Your registration remains pending until payment is confirmed. Keep your registration reference for your records.</p>
+      </div> : registrationConfirmation.feeKes > 0 ? <div className="run-payment-instructions">
         <h3>Pay your {registrationConfirmation.tier} entry fee</h3>
-        <p className="run-payment-amount">KES {registrationConfirmation.feeKes.toLocaleString("en-KE")}</p>
-        <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>KES {registrationConfirmation.feeKes.toLocaleString("en-KE")}</strong> and complete payment with your PIN.</li></ol>
+        <p className="run-payment-amount">{formatKes(registrationConfirmation.feeKes)}</p>
+        <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(registrationConfirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
         <p className="run-payment-pending">Your registration remains pending until the Foundation confirms payment. Keep your registration reference for your records.</p>
       </div> : <p className="run-payment-pending run-student-confirmation">Your beneficiary-school entry is free and is pending school eligibility confirmation.</p>}
       <button type="button" className="run-confirmation-dismiss" onClick={() => setRegistrationConfirmation(null)}>Done</button>
@@ -254,9 +272,9 @@ export function EventPage({
           <p className="run-packages-intro">Pick any distance, then pick the race registration type that suits you.</p>
           <div className="run-package-grid">
             {([
-              ["Regular", "KES 500", "Entry ticket"],
-              ["VIP", "KES 1,000", "Includes a medal of participation"],
-              ["VVIP", "KES 1,500", "Includes a medal of participation and a T-shirt"],
+              ["Regular", tierPriceLine("Regular"), "Entry ticket"],
+              ["VIP", tierPriceLine("VIP"), "Includes a medal of participation"],
+              ["VVIP", tierPriceLine("VVIP"), "Includes a medal of participation and a T-shirt"],
             ] as const).map(([tier, price, description]) => (
               <article className={`run-package-card${tier === "VIP" ? " run-package-featured" : ""}`} key={tier}>
                 <span className="run-package-label">{tier}</span>
@@ -271,12 +289,12 @@ export function EventPage({
         </section>
       </div>
     </section>    <section className="run-info-band"><div className="layout run-info-grid"><div><span className="eyebrow">Event information</span><h2>Details to follow</h2><p>We’ll share more information when it is confirmed.</p></div><dl><div><dt>Route</dt><dd>To be announced</dd></div><div><dt>Registration deadline</dt><dd>To be announced</dd></div><div><dt>Participant capacity</dt><dd>To be announced</dd></div><div><dt>Event-day guidance</dt><dd>To be announced</dd></div></dl></div></section>
-    <section className="run-poster-section"><div className="layout run-poster-grid"><div className="run-poster-info"><span className="eyebrow">Save the date</span><h2>Invite someone to run with you</h2><p>The poster provides an event overview. Use the current registration type details on this page when registering.</p><dl className="run-poster-details"><div><dt>Date</dt><dd>Saturday, January 9, 2027</dd></div><div><dt>Time &amp; venue</dt><dd>7:00 AM · Mugumo Center</dd></div><div><dt>Distances</dt><dd>Children&apos;s Fun Run · 5KM Run/Walk · 10KM Run · 21KM Half Marathon</dd></div><div><dt>Registration types</dt><dd>Regular KES 500 · VIP KES 1,000 · VVIP KES 1,500 · Beneficiary school students free</dd></div></dl><p className="run-poster-cause">Every step supports children’s education through the Thomas D.K. Wahome Scholarship Program.</p></div><div className="run-poster-preview"><img src={posterImage} alt="Miles for Minds Run 2027 event poster." /></div></div></section>
+    <section className="run-poster-section"><div className="layout run-poster-grid"><div className="run-poster-info"><span className="eyebrow">Save the date</span><h2>Invite someone to run with you</h2><p>The poster provides an event overview. Use the current registration type details on this page when registering.</p><dl className="run-poster-details"><div><dt>Date</dt><dd>Saturday, January 9, 2027</dd></div><div><dt>Time &amp; venue</dt><dd>7:00 AM · Mugumo Center</dd></div><div><dt>Distances</dt><dd>Children&apos;s Fun Run · 5KM Run/Walk · 10KM Run · 21KM Half Marathon</dd></div><div><dt>Registration types</dt><dd>{PAID_RACE_TIERS.map((tier) => `${tier} ${formatKes(tierKes(tier))} / ${formatUsd(tierUsd(tier) ?? 0)}`).join(" · ")} · Beneficiary school students free</dd></div></dl><p className="run-poster-cause">Every step supports children’s education through the Thomas D.K. Wahome Scholarship Program.</p></div><div className="run-poster-preview"><img src={posterImage} alt="Miles for Minds Run 2027 event poster." /></div></div></section>
     {activeDialog && <div className="run-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setActiveDialog(null); setSponsorConfirmationId(null); } }}>
       <div className="run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
         <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmationId ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }} aria-label="Close dialog"><X size={20} /></button></header>
         <div className={`run-dialog-content${activeDialog === "registration" ? " registration-dialog-content" : ""}`}>
-          {activeDialog === "registration" ? <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: KES 500 — entry ticket.</p><p>VIP: KES 1,000 — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: KES 1,500 — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Students from beneficiary schools register free through a school representative. Paid registrations stay pending until an administrator confirms payment; student entries stay pending until eligibility is confirmed.</p></aside></> : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
+          {activeDialog === "registration" ? <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></> : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
         </div>
       </div>
     </div>}
