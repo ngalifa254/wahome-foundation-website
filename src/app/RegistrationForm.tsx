@@ -92,7 +92,7 @@ declare global {
   }
 }
 
-export default function RegistrationForm({ initialCategory = "21KM Half Marathon", initialTier = "Regular", onRegistered }: { initialCategory?: Category; initialTier?: Exclude<RegistrationTier, "Beneficiary school student">; onRegistered?: (confirmation: RegistrationConfirmation) => void }) {
+export default function RegistrationForm({ initialCategory = "21KM Half Marathon", initialTier = "Regular", onRegistered, onPaymentStepChange }: { initialCategory?: Category; initialTier?: Exclude<RegistrationTier, "Beneficiary school student">; onRegistered?: (confirmation: RegistrationConfirmation) => void; onPaymentStepChange?: (pending: RegistrationConfirmation | null) => void }) {
   const [formData, setFormData] = useState({
     fullName: "",
     age: "",
@@ -180,6 +180,17 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       }
       element = element.parentElement;
     }
+  }, [pendingPayPal]);
+
+  /*
+   * Tell the dialog when the payment step is open, so that closing the dialog
+   * without paying can show the participant their reference and how to pay,
+   * rather than dropping a saved but unpaid registration silently. Deliberately
+   * no cleanup on unmount: the dialog replaces this form with that notice, and
+   * a cleanup call would wipe the very thing it needs to show.
+   */
+  useEffect(() => {
+    onPaymentStepChange?.(pendingPayPal ? pendingPayPal.confirmation : null);
   }, [pendingPayPal]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -366,17 +377,6 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             onApprove={handlePayPalApproval}
             onError={handlePayPalError}
           />
-
-          <button
-            type="button"
-            onClick={() => {
-              onRegistered?.(confirmation);
-              setPendingPayPal(null);
-            }}
-            className="w-full rounded-2xl border-2 border-slate-300 px-6 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            I will pay later
-          </button>
         </div>
       </div>
     );

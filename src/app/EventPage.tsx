@@ -153,6 +153,44 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
   </form>;
 }
 
+/*
+ * What a saved registration means for the participant, and what they do next.
+ * Shared by the page-level confirmation and by the notice the dialog shows
+ * when someone closes it on the payment step, so the two can never drift.
+ *
+ * Four outcomes, and each says plainly where the entry stands: a verified
+ * PayPal payment, a PayPal entry left unpaid, an M-Pesa entry awaiting its
+ * Paybill payment, and a free school entry. Only the server marks an entry
+ * paid, so "confirmed" here can only follow a capture it verified.
+ */
+function RegistrationOutcome({ confirmation, onDone }: { confirmation: RegistrationConfirmation; onDone: () => void }) {
+  return <>
+    <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2>Thank you for registering!</h2><p>Your {confirmation.category} registration is saved. Reference: <strong>{confirmation.registrationId}</strong></p></div></div>
+    {confirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
+      <h3>Payment confirmed</h3>
+      <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
+      <p>Your {confirmation.tier} entry is paid and confirmed. No further payment is needed.</p>
+      {confirmation.paymentReceipt && <p className="run-payment-pending">PayPal receipt: <strong>{confirmation.paymentReceipt}</strong>. Keep this with your registration reference.</p>}
+    </div> : confirmation.paymentMethod === "paypal" ? <div className="run-payment-instructions">
+      <h3>Your {confirmation.tier} entry fee is not yet paid</h3>
+      <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
+      <p>Your place is saved. To pay by PayPal or card, register again with this reference to hand, or contact the Foundation and quote it.</p>
+      {confirmation.feeKes > 0 && <>
+        <h3>Or pay {formatKes(confirmation.feeKes)} by M-Pesa instead</h3>
+        <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(confirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
+        <p>Then send the Foundation your registration reference, <strong>{confirmation.registrationId}</strong>, so staff can match the payment. They will update your record to M-Pesa when they confirm it.</p>
+      </>}
+      <p className="run-payment-pending">Your registration remains pending until payment is confirmed. Keep your registration reference for your records.</p>
+    </div> : confirmation.feeKes > 0 ? <div className="run-payment-instructions">
+      <h3>Pay your {confirmation.tier} entry fee</h3>
+      <p className="run-payment-amount">{formatKes(confirmation.feeKes)}</p>
+      <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(confirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
+      <p className="run-payment-pending">Your registration remains pending until the Foundation confirms payment. Keep your registration reference for your records.</p>
+    </div> : <p className="run-payment-pending run-student-confirmation">Your beneficiary-school entry is free and is pending school eligibility confirmation.</p>}
+    <button type="button" className="run-confirmation-dismiss" onClick={onDone}>Done</button>
+  </>;
+}
+
 export function EventPage({
   requestedDialog = null,
   onDialogRequestHandled,
@@ -165,19 +203,55 @@ export function EventPage({
   const [selectedTier, setSelectedTier] = useState<PaidRegistrationTier>("Regular");
   const [registrationConfirmation, setRegistrationConfirmation] = useState<RegistrationConfirmation | null>(null);
   const [sponsorConfirmationId, setSponsorConfirmationId] = useState<string | null>(null);
+  /*
+   * The registration the form is currently asking PayPal to pay for, and the
+   * unpaid notice shown in its place when someone closes the dialog without
+   * paying. A saved registration must never vanish without the participant
+   * being told its reference and how to pay it.
+   */
+  const [pendingPayPalConfirmation, setPendingPayPalConfirmation] = useState<RegistrationConfirmation | null>(null);
+  const [unpaidNotice, setUnpaidNotice] = useState<RegistrationConfirmation | null>(null);
   const confirmationRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (registrationConfirmation) confirmationRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [registrationConfirmation]);
 
+  const closeDialog = () => {
+    setActiveDialog(null);
+    setSponsorConfirmationId(null);
+    setPendingPayPalConfirmation(null);
+    setUnpaidNotice(null);
+  };
+
   const handleRegistrationSuccess = (confirmation: RegistrationConfirmation) => {
     setRegistrationConfirmation(confirmation);
-    setActiveDialog(null);
+    closeDialog();
+  };
+
+  /*
+   * Closing the dialog from the PayPal payment step would otherwise abandon a
+   * registration that is already saved and still unpaid. The first close shows
+   * the participant what that means and how to pay; closing again, from there,
+   * closes the dialog and leaves the same notice on the page so the reference
+   * stays in front of them.
+   */
+  const requestCloseDialog = () => {
+    if (activeDialog === "registration" && pendingPayPalConfirmation && !unpaidNotice) {
+      setUnpaidNotice(pendingPayPalConfirmation);
+      return;
+    }
+    if (unpaidNotice) {
+      handleRegistrationSuccess(unpaidNotice);
+      return;
+    }
+    closeDialog();
   };
 
   const openRegistration = () => {
     setRegistrationConfirmation(null);
+    setPendingPayPalConfirmation(null);
+    setUnpaidNotice(null);
     setActiveDialog("registration");
   };
 
@@ -206,7 +280,7 @@ export function EventPage({
     if (!activeDialog) return;
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setActiveDialog(null);
+      if (event.key === "Escape") requestCloseDialog();
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", closeOnEscape);
@@ -214,41 +288,12 @@ export function EventPage({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [activeDialog]);
+  }, [activeDialog, pendingPayPalConfirmation, unpaidNotice]);
 
   return <div className="run-page">
     <section className="run-hero"><div className="layout run-hero-inner"><div className="run-hero-copy"><span className="eyebrow">Move for education</span><h1>Miles for Minds:<br /><em>The Wahome Foundation Run</em></h1><p>Join us to support children’s education through the Thomas D.K. Wahome Scholarship Program.</p><div className="run-hero-details"><span><CalendarDays size={18} /> Saturday, January 9, 2027</span><span><Clock3 size={18} /> 7:00 AM</span><span><MapPin size={18} /> Mugumo Center</span></div><div className="run-hero-actions"><button type="button" className="button button-gold" onClick={openRegistration}>Register <ArrowRight size={17} /></button><button type="button" className="button button-outline" onClick={() => setActiveDialog("sponsor")}>Become a Sponsor <HeartHandshake size={17} /></button></div></div></div></section>
     {registrationConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
-      <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2>Thank you for registering!</h2><p>Your {registrationConfirmation.category} registration is saved. Reference: <strong>{registrationConfirmation.registrationId}</strong></p></div></div>
-      {/*
-        * Four outcomes, and each says plainly where the entry stands:
-        * a verified PayPal payment, a PayPal entry left unpaid, an M-Pesa
-        * entry awaiting its Paybill payment, and a free school entry.
-        * Only the server marks an entry paid, so "confirmed" here can only
-        * follow a capture it verified.
-        */}
-      {registrationConfirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
-        <h3>Payment confirmed</h3>
-        <p className="run-payment-amount">{formatUsdAmount(registrationConfirmation.amount)}</p>
-        <p>Your {registrationConfirmation.tier} entry is paid and confirmed. No further payment is needed.</p>
-        {registrationConfirmation.paymentReceipt && <p className="run-payment-pending">PayPal receipt: <strong>{registrationConfirmation.paymentReceipt}</strong>. Keep this with your registration reference.</p>}
-      </div> : registrationConfirmation.paymentMethod === "paypal" ? <div className="run-payment-instructions">
-        <h3>Your {registrationConfirmation.tier} entry fee is not yet paid</h3>
-        <p className="run-payment-amount">{formatUsdAmount(registrationConfirmation.amount)}</p>
-        <p>Your place is saved. To pay by PayPal or card, register again with this reference to hand, or contact the Foundation and quote it.</p>
-        {registrationConfirmation.feeKes > 0 && <>
-          <h3>Or pay {formatKes(registrationConfirmation.feeKes)} by M-Pesa instead</h3>
-          <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(registrationConfirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
-          <p>Then send the Foundation your registration reference, <strong>{registrationConfirmation.registrationId}</strong>, so staff can match the payment. They will update your record to M-Pesa when they confirm it.</p>
-        </>}
-        <p className="run-payment-pending">Your registration remains pending until payment is confirmed. Keep your registration reference for your records.</p>
-      </div> : registrationConfirmation.feeKes > 0 ? <div className="run-payment-instructions">
-        <h3>Pay your {registrationConfirmation.tier} entry fee</h3>
-        <p className="run-payment-amount">{formatKes(registrationConfirmation.feeKes)}</p>
-        <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(registrationConfirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
-        <p className="run-payment-pending">Your registration remains pending until the Foundation confirms payment. Keep your registration reference for your records.</p>
-      </div> : <p className="run-payment-pending run-student-confirmation">Your beneficiary-school entry is free and is pending school eligibility confirmation.</p>}
-      <button type="button" className="run-confirmation-dismiss" onClick={() => setRegistrationConfirmation(null)}>Done</button>
+      <RegistrationOutcome confirmation={registrationConfirmation} onDone={() => setRegistrationConfirmation(null)} />
     </section>}
     <section className="run-signup-section">
       <div className="layout">
@@ -295,11 +340,11 @@ export function EventPage({
       </div>
     </section>    <section className="run-info-band"><div className="layout run-info-grid"><div><span className="eyebrow">Event information</span><h2>Details to follow</h2><p>We’ll share more information when it is confirmed.</p></div><dl><div><dt>Route</dt><dd>To be announced</dd></div><div><dt>Registration deadline</dt><dd>To be announced</dd></div><div><dt>Participant capacity</dt><dd>To be announced</dd></div><div><dt>Event-day guidance</dt><dd>To be announced</dd></div></dl></div></section>
     <section className="run-poster-section"><div className="layout run-poster-grid"><div className="run-poster-info"><span className="eyebrow">Save the date</span><h2>Invite someone to run with you</h2><p>The poster provides an event overview. Use the current registration type details on this page when registering.</p><dl className="run-poster-details"><div><dt>Date</dt><dd>Saturday, January 9, 2027</dd></div><div><dt>Time &amp; venue</dt><dd>7:00 AM · Mugumo Center</dd></div><div><dt>Distances</dt><dd>Children&apos;s Fun Run · 5KM Run/Walk · 10KM Run · 21KM Half Marathon</dd></div><div><dt>Registration types</dt><dd>{PAID_RACE_TIERS.map((tier) => `${tier} ${formatKes(tierKes(tier))} / ${formatUsd(tierUsd(tier) ?? 0)}`).join(" · ")} · Beneficiary school students free</dd></div></dl><p className="run-poster-cause">Every step supports children’s education through the Thomas D.K. Wahome Scholarship Program.</p></div><div className="run-poster-preview"><img src={posterImage} alt="Miles for Minds Run 2027 event poster." /></div></div></section>
-    {activeDialog && <div className="run-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setActiveDialog(null); setSponsorConfirmationId(null); } }}>
+    {activeDialog && <div className="run-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) requestCloseDialog(); }}>
       <div className="run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
-        <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmationId ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }} aria-label="Close dialog"><X size={20} /></button></header>
+        <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmationId ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={requestCloseDialog} aria-label="Close dialog"><X size={20} /></button></header>
         <div className={`run-dialog-content${activeDialog === "registration" ? " registration-dialog-content" : ""}`}>
-          {activeDialog === "registration" ? <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></> : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
+          {activeDialog === "registration" ? (unpaidNotice ? <div className="run-registration-confirmation run-dialog-confirmation" role="status" aria-live="polite"><RegistrationOutcome confirmation={unpaidNotice} onDone={() => handleRegistrationSuccess(unpaidNotice)} /></div> : <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} onPaymentStepChange={setPendingPayPalConfirmation} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></>) : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
         </div>
       </div>
     </div>}

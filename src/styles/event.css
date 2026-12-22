@@ -26,6 +26,8 @@
 .run-student-confirmation { margin:20px 0 0 38px; }
 .run-confirmation-dismiss { min-height:40px; margin:18px 0 0 38px; border:1px solid #aac4d2; border-radius:7px; background:#fff; padding:9px 20px; color:#1e5274; font:700 var(--type-caption) 'Montserrat',Arial,sans-serif; cursor:pointer; }
 .run-confirmation-dismiss:hover { background:#edf4f8; }
+/* The same notice, shown inside the dialog when someone closes it unpaid. */
+.run-dialog-confirmation { margin:20px; }
 .run-page .run-signup-section { padding-block:54px 72px; background:#fff; }
 .run-page .run-purpose { max-width:720px; margin:0 0 27px; }
 .run-purpose h1 { margin:8px 0 11px; color:var(--ink); font-size:clamp(30px,4vw,42px); font-weight:500; line-height:1.12; letter-spacing:-.035em; }
