@@ -51,6 +51,18 @@ export function tierPriceLine(tier: string): string {
   return `${formatKes(pricing.kes)} · ${formatUsd(pricing.usd)}`;
 }
 
+/**
+ * Both prices in their most compact form: "KES 500 / USD 5".
+ *
+ * For somewhere narrow, such as a select option, where "·" between the two
+ * figures would be mistaken for a separator between list items.
+ */
+export function tierPriceShort(tier: string): string {
+  const pricing = getRaceTierPricing(tier);
+  if (!pricing) return "Free";
+  return `${formatKes(pricing.kes)} / ${formatUsd(pricing.usd)}`;
+}
+
 /** The tier's PayPal price, or null for a tier that cannot be paid online. */
 export function tierUsd(tier: string): number | null {
   return getRaceTierPricing(tier)?.usd ?? null;

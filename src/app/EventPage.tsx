@@ -235,7 +235,12 @@ export function EventPage({
       </div> : registrationConfirmation.paymentMethod === "paypal" ? <div className="run-payment-instructions">
         <h3>Your {registrationConfirmation.tier} entry fee is not yet paid</h3>
         <p className="run-payment-amount">{formatUsdAmount(registrationConfirmation.amount)}</p>
-        <p>Your place is saved. To pay, register again with this reference to hand, or contact the Foundation and quote it.</p>
+        <p>Your place is saved. To pay by PayPal or card, register again with this reference to hand, or contact the Foundation and quote it.</p>
+        {registrationConfirmation.feeKes > 0 && <>
+          <h3>Or pay {formatKes(registrationConfirmation.feeKes)} by M-Pesa instead</h3>
+          <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(registrationConfirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
+          <p>Then send the Foundation your registration reference, <strong>{registrationConfirmation.registrationId}</strong>, so staff can match the payment. They will update your record to M-Pesa when they confirm it.</p>
+        </>}
         <p className="run-payment-pending">Your registration remains pending until payment is confirmed. Keep your registration reference for your records.</p>
       </div> : registrationConfirmation.feeKes > 0 ? <div className="run-payment-instructions">
         <h3>Pay your {registrationConfirmation.tier} entry fee</h3>

@@ -3,7 +3,7 @@ import { ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase"; // Uses existing functions export from lib/firebase.ts
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
-import { formatKes, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "../lib/racePricing";
+import { formatKes, formatUsdAmount, tierKes, tierPriceShort, tierUsd } from "../lib/racePricing";
 
 export type Category = "Children's Fun Run" | "5KM Run/Walk" | "10KM Run" | "21KM Half Marathon";
 type RegistrationTier = "Regular" | "VIP" | "VVIP" | "Beneficiary school student";
@@ -445,13 +445,21 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
             </select>
           </div>
 
-          <div>
+          {/*
+            * The option labels carry the prices and nothing else. What each
+            * tier includes is listed on the page beside this form and on the
+            * registration-type cards, and a select cannot wrap: with the
+            * benefits spelled out here the price was cut off at the narrower
+            * widths. The field spans two columns so the longest option still
+            * fits whole.
+            */}
+          <div className="md:col-span-2">
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-700">Race registration type *</label>
             <select value={formData.registrationTier} onChange={(e) => setFormData({ ...formData, registrationTier: e.target.value as RegistrationTier })} className="w-full cursor-pointer rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5">
-              <option value="Regular">Regular — {tierPriceLine("Regular")} (entry ticket)</option>
-              <option value="VIP">VIP — {tierPriceLine("VIP")} (ticket, medal, VIP tent access)</option>
-              <option value="VVIP">VVIP — {tierPriceLine("VVIP")} (ticket, medal, T-Shirt, sponsor lounge)</option>
-              <option value="Beneficiary school student">Beneficiary school student — Free</option>
+              <option value="Regular">Regular · {tierPriceShort("Regular")}</option>
+              <option value="VIP">VIP · {tierPriceShort("VIP")}</option>
+              <option value="VVIP">VVIP · {tierPriceShort("VVIP")}</option>
+              <option value="Beneficiary school student">Beneficiary school student · Free</option>
             </select>
           </div>
 
@@ -557,14 +565,15 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
 
         {/*
           * The same two-way toggle as the donation modal in App.tsx, copied
-          * rather than shared. Extracting it would mean editing App.tsx, which
-          * holds every public page; a short duplicate is the cheaper risk.
-          * Keep the two in step by hand if the styling changes.
+          * rather than shared, down to its colours: the Foundation blue when
+          * selected, white when not. Extracting it would mean editing App.tsx,
+          * which holds every public page; a short duplicate is the cheaper
+          * risk. Keep the two in step by hand if the styling changes.
           */}
         {!isBeneficiaryStudent && (
           <div className="space-y-2 pt-2">
             <span className="block text-xs font-bold uppercase tracking-wider text-slate-700">How would you like to pay?</span>
-            <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-2xl border-2 border-slate-300 p-1">
+            <div role="group" aria-label="Payment method" className="grid grid-cols-2 gap-2 rounded-xl border border-[#2C6E9E] p-1">
               {(["mpesa", "paypal"] as const).map((option) => (
                 <button
                   key={option}
@@ -574,7 +583,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                     setPaymentMethod(option);
                     setPaymentError("");
                   }}
-                  className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${paymentMethod === option ? "bg-slate-900 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}
+                  className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${paymentMethod === option ? "bg-[#2C6E9E] text-white" : "bg-white text-[#2C6E9E] hover:bg-[#F1F4F7]"}`}
                 >
                   {option === "paypal" ? "PayPal or card" : "M-Pesa"}
                 </button>
