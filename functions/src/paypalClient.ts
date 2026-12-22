@@ -318,6 +318,45 @@ export async function getPayPalCapture(
   return result;
 }
 
+/** Retrieves a PayPal order so a caller can see whether it was ever paid.
+ *
+ * Used before abandoning an order: an order that has any capture, or that
+ * PayPal reports as COMPLETED, has taken money and must not be discarded.
+ * Unlike getPayPalCapture this asks about the order itself, so it answers even
+ * when no capture exists, which is the case this check is for.
+ * @param {PayPalOrderInput} input Server credentials.
+ * @param {string} orderId The PayPal order ID saved on the record.
+ * @param {string | undefined} mode PayPal environment: sandbox or live.
+ * @return {Promise<PayPalOrderResult>} The PayPal order as PayPal holds it.
+ */
+export async function getPayPalOrder(
+  input: PayPalOrderInput,
+  orderId: string,
+  mode: string | undefined = "sandbox",
+): Promise<PayPalOrderResult> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const baseUrl = paypalBaseUrl(mode);
+  const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
+  const response = await fetchImpl(
+    `${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: "GET",
+      headers: {"Authorization": `Bearer ${accessToken}`},
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  const result = await response.json() as PayPalOrderResult & {
+    message?: string;
+    name?: string;
+  };
+  if (!response.ok || result.id !== orderId) {
+    throw new Error(
+      result.message || result.name || "PayPal order could not be found.",
+    );
+  }
+  return result;
+}
+
 /** Finds the capture transaction for a known PayPal order without asking the
  * donor to copy its transaction ID from a receipt. PayPal transaction search
  * can lag behind a capture, so the signed capture webhook remains the real-time

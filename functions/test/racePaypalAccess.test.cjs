@@ -37,6 +37,8 @@ function callableSource(name) {
   return source.slice(start, next === -1 ? source.length : next);
 }
 
+const STAFF_ONLY = ["getRacePaymentStatus", "switchRaceRegistrationToMpesa"];
+
 const AUTH_GUARDS = [
   "requirePaymentAdmin",
   "requireRegistrationStaff",
@@ -45,13 +47,56 @@ const AUTH_GUARDS = [
 ];
 
 describe("race PayPal callable access", () => {
-  it("lets only payment admins read a registration's payment status", () => {
-    const body = callableSource("getRacePaymentStatus");
+  it("lets only payment admins read a status or release an order", () => {
+    for (const name of STAFF_ONLY) {
+      assert.match(
+        callableSource(name),
+        /requirePaymentAdmin\(request\.auth\?\.uid\)/,
+        `${name} must stay staff-only. A registration id alone should not ` +
+        "reveal whether that registration was paid, nor release its order.",
+      );
+    }
+  });
+
+  it("refuses to release a PayPal order that has taken a payment", () => {
+    const body = callableSource("switchRaceRegistrationToMpesa");
     assert.match(
       body,
-      /requirePaymentAdmin\(request\.auth\?\.uid\)/,
-      "getRacePaymentStatus must stay staff-only: a registration id alone " +
-      "should not reveal whether that registration was paid.",
+      /if \(paypalOrderHasPayment\(order\)\) \{\s*\n\s*throw new HttpsError/,
+      "A paid order must be refused outright, not merely reported.",
+    );
+    assert.match(
+      body,
+      /reconciliation tools/,
+      "The refusal must point the admin at reconciliation.",
+    );
+    // The check has to come before anything is written, or a paid order
+    // could be released and the payment orphaned.
+    assert.ok(
+      body.indexOf("paypalOrderHasPayment(order)") < body.indexOf("registrationRef.update("),
+      "The paid-order check must run before the record is changed.",
+    );
+  });
+
+  it("changes nothing when PayPal cannot be reached", () => {
+    const body = callableSource("switchRaceRegistrationToMpesa");
+    const caught = body.indexOf("} catch (error) {");
+    const aborted = body.indexOf('throw new HttpsError("unavailable"');
+    const written = body.indexOf("registrationRef.update(");
+    assert.notEqual(caught, -1, "The PayPal lookup must be wrapped in a catch.");
+    assert.ok(
+      aborted > caught && aborted < written,
+      "A failed lookup must abort before anything is written. Treating it " +
+      "as unpaid is the mistake this action exists to prevent.",
+    );
+  });
+
+  it("keeps the released order id instead of discarding it", () => {
+    assert.match(
+      callableSource("switchRaceRegistrationToMpesa"),
+      /abandonedPaypalOrderId: orderId/,
+      "The trail from a later PayPal query back to this registration must " +
+      "survive the switch.",
     );
   });
 

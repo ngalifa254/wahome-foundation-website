@@ -98,3 +98,52 @@ test("a new order at the wrong amount is rejected", async () => {
     /did not match this registration package/,
   );
 });
+
+/*
+ * Releasing an abandoned PayPal order back to M-Pesa turns on one question:
+ * did that order ever take money? These cover the shapes PayPal answers with.
+ */
+const {paypalOrderHasPayment} = require("../lib/racePricing.js");
+
+test("an order PayPal reports as completed counts as paid", () => {
+  assert.equal(paypalOrderHasPayment({status: "COMPLETED"}), true);
+  // PayPal has used lower case in places; the check must not depend on it.
+  assert.equal(paypalOrderHasPayment({status: "completed"}), true);
+});
+
+test("an order carrying any capture counts as paid, whatever its status", () => {
+  assert.equal(
+    paypalOrderHasPayment({
+      status: "APPROVED",
+      purchase_units: [{payments: {captures: [{id: "capture-1"}]}}],
+    }),
+    true,
+  );
+  // A capture in a later purchase unit must not be missed.
+  assert.equal(
+    paypalOrderHasPayment({
+      status: "CREATED",
+      purchase_units: [{}, {payments: {captures: [{id: "capture-2"}]}}],
+    }),
+    true,
+  );
+});
+
+test("an order that was never paid can be released", () => {
+  for (const order of [
+    {status: "CREATED"},
+    {status: "APPROVED"},
+    {status: "VOIDED"},
+    {status: "APPROVED", purchase_units: []},
+    {status: "APPROVED", purchase_units: [{payments: {captures: []}}]},
+    {status: "APPROVED", purchase_units: [{}]},
+    {},
+  ]) {
+    assert.equal(paypalOrderHasPayment(order), false);
+  }
+});
+
+test("a missing order is not treated as paid, and does not throw", () => {
+  assert.equal(paypalOrderHasPayment(null), false);
+  assert.equal(paypalOrderHasPayment(undefined), false);
+});

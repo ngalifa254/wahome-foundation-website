@@ -10,8 +10,8 @@ import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, ty
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
-import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
-import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
+import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
@@ -1304,6 +1304,86 @@ export const getRacePaymentStatus = onCall(async (request) => {
   };
 });
 
+/*
+ * Releases an abandoned PayPal order so the entry can be paid by M-Pesa.
+ *
+ * A participant who starts PayPal checkout and gives up leaves a registration
+ * holding a PayPal order it will never pay. confirmRaceRegistration refuses
+ * such a record on purpose, because marking it paid while an uncaptured order
+ * exists could hide a real payment. This is the way out: it asks PayPal
+ * whether that order ever took money, and only if it did not does it release
+ * the order and put the record back on the M-Pesa rail, after which the
+ * ordinary Confirm payment action works.
+ *
+ * The order id is kept in abandonedPaypalOrderId rather than thrown away, so
+ * the trail from a later PayPal query back to this registration survives.
+ *
+ * If PayPal cannot be reached, or does not recognise the order, nothing is
+ * changed. Guessing "probably unpaid" from a failed lookup is exactly the
+ * mistake this action exists to prevent.
+ */
+export const switchRaceRegistrationToMpesa = onCall({
+  secrets: [paypalClientId, paypalClientSecret],
+  timeoutSeconds: 30,
+}, async (request) => {
+  await requirePaymentAdmin(request.auth?.uid);
+  const adminUid = request.auth?.uid ?? "";
+  const data = request.data as Record<string, unknown> | null;
+  const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
+  if (!registrationId) throw new HttpsError("invalid-argument", "The race registration reference is invalid.");
+
+  const registrationRef = db.collection("eventRegistrations").doc(registrationId);
+  const snapshot = await registrationRef.get();
+  const registration = snapshot.data();
+  if (!snapshot.exists || registration?.eventSlug !== eventSlug) {
+    throw new HttpsError("not-found", "We could not find this race registration.");
+  }
+  if (registration.paymentStatus === "verified") {
+    throw new HttpsError("failed-precondition", "This registration is already paid. There is nothing to switch.");
+  }
+  const orderId = typeof registration.paypalOrderId === "string" ? registration.paypalOrderId : "";
+  if (!orderId) {
+    throw new HttpsError("failed-precondition", "This registration has no PayPal order to release.");
+  }
+  const pricing = getRaceTierPricing(registration.registrationTier);
+  if (!pricing) {
+    throw new HttpsError("failed-precondition", "This registration package has no M-Pesa price.");
+  }
+
+  let order;
+  try {
+    order = await getPayPalOrder({
+      clientId: paypalClientId.value(),
+      clientSecret: paypalClientSecret.value(),
+      amount: expectedRaceCaptureUsd(registration),
+      currency: donationCurrency,
+      reference: registrationId,
+      description: "Miles for Minds Run 2027 registration",
+    }, orderId, paypalMode.value());
+  } catch (error) {
+    console.error("PayPal race order lookup failed", error instanceof Error ? error.message : "unknown error");
+    throw new HttpsError("unavailable", "PayPal could not confirm whether this order was paid, so nothing was changed. Try again, or use the PayPal reconciliation tools.");
+  }
+
+  if (paypalOrderHasPayment(order)) {
+    throw new HttpsError("failed-precondition", "This PayPal order has already taken a payment. Use the PayPal reconciliation tools to record it instead of switching to M-Pesa.");
+  }
+
+  await registrationRef.update({
+    paymentMethod: "mpesa",
+    paymentProvider: "mpesa",
+    currency: "KES",
+    amount: pricing.kes,
+    abandonedPaypalOrderId: orderId,
+    paypalOrderId: FieldValue.delete(),
+    paypalOrderAmountUsd: FieldValue.delete(),
+    switchedToMpesaAt: FieldValue.serverTimestamp(),
+    switchedToMpesaBy: adminUid,
+    paymentError: FieldValue.delete(),
+  });
+  return {paymentMethod: "mpesa" as const, currency: "KES" as const, amount: pricing.kes};
+});
+
 export const confirmRaceRegistration = onCall(async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in with an administrator account to confirm race registrations.");
   const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
@@ -1580,6 +1660,7 @@ export const listEventRegistrations = onCall(async (request) => {
       paymentMethod,
       paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
       paypalCaptureId: typeof data.paypalCaptureId === "string" ? data.paypalCaptureId : "",
+      abandonedPaypalOrderId: typeof data.abandonedPaypalOrderId === "string" ? data.abandonedPaypalOrderId : "",
       paymentReceipt: data.paymentReceipt || "",
       paymentError: typeof data.paymentError === "string" ? data.paymentError : "",
       registrationStatus: data.registrationStatus === "cancelled" ? "cancelled" : "active",

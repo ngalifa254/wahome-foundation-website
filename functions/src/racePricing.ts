@@ -98,6 +98,32 @@ export function isLegacyRaceOrder(registration: {
 }
 
 /**
+ * Whether a PayPal order has taken any money.
+ *
+ * True when PayPal reports the order COMPLETED, or when any purchase unit
+ * carries a capture. An order that has taken money must never be discarded:
+ * releasing it would lose the only link between that payment and the
+ * registration, so a caller has to send the admin to reconciliation instead.
+ *
+ * Structurally typed, so this module keeps its promise of having no imports.
+ * @param {object} order The order as PayPal returned it.
+ * @return {boolean} True when the order has a capture or is completed.
+ */
+export function paypalOrderHasPayment(order: {
+  status?: string;
+  purchase_units?: Array<{payments?: {captures?: unknown[]}} | undefined>;
+} | null | undefined): boolean {
+  if (!order) return false;
+  const status = typeof order.status === "string" ?
+    order.status.toUpperCase() :
+    "";
+  if (status === "COMPLETED") return true;
+  return (order.purchase_units ?? []).some(
+    (unit) => (unit?.payments?.captures?.length ?? 0) > 0,
+  );
+}
+
+/**
  * Returns the USD amount a capture of this registration's order must equal.
  * Legacy orders were all created at 8.00; newer orders use the tier price.
  * @param {object} registration The stored registration fields.
