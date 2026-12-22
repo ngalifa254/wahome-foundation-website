@@ -14,6 +14,8 @@ export interface PayPalOrderInput {
 export interface PayPalOrderResult {
   id: string;
   status?: string;
+  /** Present on a capture response. Stored so staff can trace a refund. */
+  payer?: {email_address?: string};
   purchase_units?: Array<{
     reference_id?: string;
     custom_id?: string;

@@ -47,7 +47,7 @@ const legacyRegular = {registrationTier: "Regular", paypalOrderId: "ORDER-2"};
 const newVvip = {
   registrationTier: "VVIP",
   paypalOrderId: "ORDER-3",
-  paypalOrderAmountUsd: 12,
+  paypalOrderAmountUsd: 15,
 };
 
 test("a legacy order is recognised only when it has an order and no stored amount", () => {
@@ -72,8 +72,9 @@ test("a legacy order at 8.00 USD is accepted and keeps the tier KES price", asyn
 
 test("a legacy order at any other amount or currency is rejected", async () => {
   for (const paypalCapture of [
-    capture("4.00", "USD", "reg-1"),
-    capture("12.00", "USD", "reg-1"),
+    // Current tier prices: a legacy order must still be exactly 8.00.
+    capture("5.00", "USD", "reg-1"),
+    capture("15.00", "USD", "reg-1"),
     capture("7.99", "USD", "reg-1"),
     capture("8.00", "KES", "reg-1"),
     capture("1000.00", "KES", "reg-1"),
@@ -86,10 +87,11 @@ test("a legacy order at any other amount or currency is rejected", async () => {
 });
 
 test("a new order at its tier price is accepted", async () => {
-  const result = await verifyWith(newVvip, capture("12.00", "USD", "reg-1"));
-  assert.deepEqual(result.paymentFields, {feeKes: 1500, feeUsd: 12});
+  const result = await verifyWith(newVvip, capture("15.00", "USD", "reg-1"));
+  assert.deepEqual(result.paymentFields, {feeKes: 1500, feeUsd: 15});
 });
 
+// 8.00 is the legacy allowance: a new order must not inherit it.
 test("a new order at the wrong amount is rejected", async () => {
   await assert.rejects(
     verifyWith(newVvip, capture("8.00", "USD", "reg-1")),
