@@ -1572,6 +1572,38 @@ export const unconfirmGeneralDonation = onCall(async (request) => {
   return {paymentStatus: "pending" as const};
 });
 
+/**
+ * Takes a donation off the dashboard without destroying it.
+ *
+ * A donation is a payment record: it carries a PayPal capture or an M-Pesa
+ * receipt, and it is summed by the donation reports, so deleting the document
+ * would rewrite history that has already been reported. This marks it instead,
+ * and `filterAdminDonationRows` leaves marked rows out of the one list staff
+ * asked to clear. The reports are deliberately untouched, so past totals stay
+ * as they were.
+ *
+ * Unlike confirming or unconfirming, this is allowed for PayPal donations too:
+ * nothing about the payment changes, only whether the row is listed.
+ */
+export const hideGeneralDonation = onCall(async (request) => {
+  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const donationId = typeof (request.data as Record<string, unknown> | undefined)?.donationId === "string" ?
+    ((request.data as Record<string, unknown>).donationId as string).trim() : "";
+  if (!donationId) throw new HttpsError("invalid-argument", "Choose a valid donation.");
+
+  const donationRef = db.collection("donations").doc(donationId);
+  const donation = await donationRef.get();
+  if (!donation.exists) throw new HttpsError("not-found", "We could not find this donation.");
+  if (donation.data()?.adminHidden === true) return {hidden: true as const};
+
+  await donationRef.update({
+    adminHidden: true,
+    adminHiddenAt: FieldValue.serverTimestamp(),
+    adminHiddenBy: uid,
+  });
+  return {hidden: true as const};
+});
+
 export const listEventRegistrations = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in with an administrator account to view registrations.");
@@ -1795,7 +1827,7 @@ const defaultEventSponsors = [
  * @param {string | undefined} uid Firebase Auth UID for the caller.
  * @return {Promise<void>} Resolves only for an authorized staff member.
  */
-async function requireEventSponsorAdmin(uid: string | undefined) {
+async function requireEventSponsorAdmin(uid: string | undefined): Promise<string> {
   if (!uid) {
     throw new HttpsError("unauthenticated", "Sign in with an administrator account to manage sponsors.");
   }
@@ -1804,6 +1836,9 @@ async function requireEventSponsorAdmin(uid: string | undefined) {
   if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
     throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
   }
+  // Returned so a caller can record who made a change, as requireDonationStaff
+  // already does. Existing callers ignore it.
+  return uid;
 }
 
 export const listEventSponsors = onCall(async (request) => {
@@ -1992,6 +2027,101 @@ export const listSponsorInquiries = onCall(async (request) => {
   }).sort((left, right) => right.submittedAt.localeCompare(left.submittedAt));
 
   return {inquiries};
+});
+
+/** The statuses a sponsor enquiry may be moved between from the dashboard. */
+const sponsorInquiryStatuses = new Set(["new", "in_progress", "closed"]);
+
+/**
+ * Loads a sponsor enquiry belonging to the current event.
+ * @param {unknown} data The callable request payload, which must carry an id.
+ * @return {Promise<DocumentReference>} The enquiry document reference.
+ */
+async function loadSponsorInquiryRef(data: unknown): Promise<DocumentReference> {
+  const id = typeof (data as Record<string, unknown> | undefined)?.id === "string" ?
+    ((data as Record<string, unknown>).id as string).trim() : "";
+  if (!id) throw new HttpsError("invalid-argument", "Choose a valid sponsor enquiry.");
+  const inquiryRef = db.collection("eventSponsorshipInquiries").doc(id);
+  const inquiry = await inquiryRef.get();
+  // The eventSlug check is what stops an id from another event being edited
+  // or deleted through this dashboard, exactly as deleteEventSponsor does.
+  if (!inquiry.exists || inquiry.data()?.eventSlug !== eventSlug) {
+    throw new HttpsError("not-found", "We could not find this sponsor enquiry.");
+  }
+  return inquiryRef;
+}
+
+/**
+ * Corrects the details on a sponsor enquiry.
+ *
+ * Staff retype what a sponsor sent in: a mistyped email or phone number is the
+ * common case, and an enquiry nobody can reply to is of no use. The submission
+ * itself is not re-validated against Turnstile — it was already accepted — but
+ * every field is bounded and trimmed the same way submitSponsorInquiry bounds
+ * it, so an edit cannot store something the public form could not.
+ */
+export const updateSponsorInquiry = onCall(async (request) => {
+  const uid = await requireEventSponsorAdmin(request.auth?.uid);
+  if (typeof request.data !== "object" || request.data === null || Array.isArray(request.data)) {
+    throw new HttpsError("invalid-argument", "The sponsor enquiry details are invalid.");
+  }
+  const data = request.data as Record<string, unknown>;
+  const inquiryRef = await loadSponsorInquiryRef(data);
+
+  const contactName = requiredText(data, "contactName", 150);
+  // The same validator the public form uses, so an edit cannot store an
+  // address the submission itself would have rejected.
+  const contactEmail = validateEmail(data.contactEmail);
+
+  /**
+   * Trims an optional field, or returns null when it is blank.
+   * @param {string} key The field name.
+   * @param {number} maxLength The longest value allowed.
+   * @return {string | null} The cleaned value.
+   */
+  const optionalText = (key: string, maxLength: number): string | null => {
+    const value = data[key];
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "string") {
+      throw new HttpsError("invalid-argument", `Please enter a valid ${key}.`);
+    }
+    const trimmed = value.trim().replace(/\s+/g, " ");
+    if (trimmed.length > maxLength) {
+      throw new HttpsError("invalid-argument", `That ${key} is too long.`);
+    }
+    return trimmed || null;
+  };
+
+  const status = data.status === undefined ? undefined : String(data.status);
+  if (status !== undefined && !sponsorInquiryStatuses.has(status)) {
+    throw new HttpsError("invalid-argument", "Choose a valid status.");
+  }
+
+  await inquiryRef.update({
+    contactName,
+    contactEmail,
+    organization: optionalText("organization", 150),
+    contactPhone: optionalText("contactPhone", 40),
+    supportMessage: optionalText("supportMessage", 2000),
+    ...(status === undefined ? {} : {status}),
+    updatedAt: FieldValue.serverTimestamp(),
+    updatedBy: uid,
+  });
+  return {updated: true as const};
+});
+
+/**
+ * Deletes a sponsor enquiry.
+ *
+ * A hard delete, unlike a donation: an enquiry carries no payment and is not
+ * summed by any report, so there is no history to preserve. It is also the
+ * only way to clear spam that gets past Turnstile on the public form.
+ */
+export const deleteSponsorInquiry = onCall(async (request) => {
+  await requireEventSponsorAdmin(request.auth?.uid);
+  const inquiryRef = await loadSponsorInquiryRef(request.data);
+  await inquiryRef.delete();
+  return {deleted: true as const};
 });
 
 /** Returns an admin-only donations report for an inclusive Nairobi calendar-date range. */
