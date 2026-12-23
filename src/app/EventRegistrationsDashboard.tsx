@@ -20,6 +20,7 @@ import {
   X,
   Menu,
   PieChart,
+  GraduationCap,
   UserPlus,
   UserRound,
   MoreHorizontal,
@@ -1179,6 +1180,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
             <button type="button" aria-current={activeView === "inquiries" ? "page" : undefined} onClick={() => { setActiveView("inquiries"); setMobileMenuOpen(false); void loadSponsorInquiries(); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "inquiries" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Mail className="h-4 w-4" /><span className="flex-1">Sponsor Enquiries</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{inquiryLoadError ? "—" : sponsorInquiries.length}</span></button>
             <button type="button" aria-current={activeView === "donations" ? "page" : undefined} onClick={() => { setActiveView("donations"); setMobileMenuOpen(false); void loadDonations(showTestRecords); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "donations" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><Heart className="h-4 w-4" /><span className="flex-1">General Donations</span><span className="ml-auto tabular-nums text-xs text-[#89939B]">{donationLoadError ? "—" : donations.length}</span></button>
             <button type="button" aria-current={activeView === "reports" ? "page" : undefined} onClick={() => { setActiveView("reports"); setMobileMenuOpen(false); }} className={`flex min-h-9 w-full items-center gap-3 border-l-2 px-3 text-left text-[14px] ${activeView === "reports" ? "border-[#2C6E9E] bg-white font-semibold text-[#1F3A52]" : "border-transparent text-[#5B6670] hover:bg-[#F7F8F9]"}`}><PieChart className="h-4 w-4" /><span>Reports</span></button>
+            <a href="/admin/scholarships" className="flex min-h-9 w-full items-center gap-3 border-l-2 border-transparent px-3 text-left text-[14px] text-[#5B6670] hover:bg-[#F7F8F9]"><GraduationCap className="h-4 w-4" /><span>Scholarships</span></a>
           </nav>
           <div className="border-t border-[#DDE3E8] p-3">
             <a href="/" title="Return to website" className="mt-2 flex min-h-9 items-center gap-3 px-3 text-xs text-[#5B6670] hover:text-[#2C6E9E]"><ArrowLeft className="h-4 w-4" />Return to website</a>

@@ -78,6 +78,15 @@
             "value": "public, max-age=604800"
           }
         ]
+      },
+      {
+        "source": "/admin/scholarships/_next/static/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
       }
     ],
     "redirects": [
@@ -120,6 +129,20 @@
       {
         "source": "/assets/**",
         "destination": "/__asset-not-found__"
+      },
+      {
+        "source": "/admin/scholarships",
+        "run": {
+          "serviceId": "student-center",
+          "region": "europe-west4"
+        }
+      },
+      {
+        "source": "/admin/scholarships/**",
+        "run": {
+          "serviceId": "student-center",
+          "region": "europe-west4"
+        }
       },
       {
         "source": "**",
