@@ -1,0 +1,164 @@
+/*
+ * Student Center's design tokens, scoped to the staff admin.
+ *
+ * The public site and the admin share one Tailwind build, and the project's
+ * `@theme inline` in theme.css means every colour utility compiles to the raw
+ * variable — `.bg-primary` is `background-color: var(--primary)`, not
+ * `var(--color-primary)`. Redeclaring those variables on an ancestor therefore
+ * re-points the utilities for that subtree only, exactly as shadcn's `.dark`
+ * class does. Nothing here reaches a public page: `admin-theme` is set on
+ * <html> by the dashboard and removed when it unmounts, and the seven public
+ * pages never mount it.
+ *
+ * <html> rather than the dashboard's own <div> because Radix renders menus,
+ * dialogs and sheets through a portal into <body>. A class further down would
+ * leave every overlay on the public site's blue palette.
+ *
+ * The selector is `:root.admin-theme`, not `.admin-theme`: theme.css declares
+ * the same variables on `:root`, which is (0,1,0) — the same specificity as a
+ * bare class — so a plain `.admin-theme` block would be decided by stylesheet
+ * order and lost. Qualifying it makes it (0,2,0) and settles the question.
+ *
+ * Values are copied from `src/app/globals.css` in the student-center repo; the
+ * reasoning behind them is in docs/student-center-design-system.md. Keep the
+ * two in step — a colour changed in one and not the other is the drift this
+ * file exists to prevent.
+ */
+
+/* Andika is drawn for new readers; its name is Swahili for "write". */
+@font-face {
+  font-family: "Andika";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/andika-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Andika";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/andika-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/hanken-grotesk-latin-wght-normal.woff2") format("woff2");
+}
+
+:root.admin-theme {
+  --background: #ffffff;
+  --foreground: #14291d;
+  --card: #ffffff;
+  --card-foreground: #14291d;
+  --popover: #ffffff;
+  --popover-foreground: #14291d;
+  --primary: #17523a;
+  --primary-foreground: #ffffff;
+  --secondary: #eef5e6;
+  --secondary-foreground: #14291d;
+  --muted: #f1f5ee;
+  --muted-foreground: #55665b;
+  --accent: #17523a;
+  --accent-foreground: #ffffff;
+  --destructive: #a8321f;
+  --destructive-foreground: #ffffff;
+  --border: #dce5d8;
+  /* Deliberately darker than --border: a field edge has to read as an edge. */
+  --input: #b9c7b8;
+  --input-background: #ffffff;
+  /* Off-palette on purpose, so focus never reads as selection. */
+  --ring: #1890b8;
+
+  /* Brand accents. Sky matches the studio backdrop in the scholar portraits,
+     so a photo placed on it reads as one picture. Do not retune it. */
+  --sky: #39b6e6;
+  --sky-soft: #ddf1fa;
+  --leaf-soft: #e1f0d0;
+  --marigold: #ffc94a;
+  --brick-soft: #fbe3de;
+
+  --sidebar-bg: #eef5e6;
+  --sidebar-fg: #14291d;
+  --sidebar-muted: #3f5447;
+  --sidebar-hover: #dfecd2;
+  --sidebar-border: #dfecd2;
+  --sidebar-accent: #17523a;
+
+  /* theme.css derives rounded-sm/md/lg from this as calc(r - 4px), calc(r - 2px)
+     and r. 0.5rem lands them on 4 / 6 / 8px, against Student Center's 4 / 6 /
+     10px. The dialog radius is set explicitly where it is used; everything else
+     matches. */
+  --radius: 0.5rem;
+
+  --font-admin-sans: "Hanken Grotesk", system-ui, sans-serif;
+  --font-admin-heading: "Andika", "Hanken Grotesk", sans-serif;
+}
+
+/*
+ * Two typefaces, and no third. Montserrat stays on the public site.
+ * `font-family: inherit` on the form controls because browsers do not inherit
+ * it into them by default, which is what used to leave inputs in the UA font.
+ */
+:root.admin-theme body {
+  font-family: var(--font-admin-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.admin-theme input,
+.admin-theme select,
+.admin-theme textarea,
+.admin-theme button {
+  font-family: inherit;
+}
+
+/* Andika on headings, matching the student-center base layer. A `font-heading`
+   utility does not exist in this build, so .font-heading is declared here for
+   the non-heading elements that need it — a figure, a name in a band. */
+.admin-theme h1,
+.admin-theme h2,
+.admin-theme h3,
+.admin-theme .font-heading {
+  font-family: var(--font-admin-heading);
+  text-wrap: balance;
+}
+
+/*
+ * Focus.
+ *
+ * redesign.css line 7 puts a 3px gold outline on every `button` and `a` in the
+ * document. It is written outside any cascade layer, so it beats Tailwind's own
+ * focus utilities however specific they are — those live in `@layer utilities`,
+ * and an unlayered declaration wins against a layered one outright. It is a
+ * public-site rule, but the admin shares the document, so it came in with it:
+ * `focus-visible:ring-2 focus-visible:ring-ring` drew its ring underneath the
+ * gold one and could not be seen.
+ *
+ * Rather than edit a public stylesheet, the admin restates focus in its own
+ * terms. Both rules below are unlayered too, so specificity settles it.
+ *
+ * First: everything focusable gets Student Center's ring. `--ring` is
+ * off-palette on purpose, so focus never reads as selection. This is also what
+ * the controls still waiting on Phase 2 pick up, which is why they are no
+ * longer gold either.
+ */
+:root.admin-theme button:focus-visible,
+:root.admin-theme a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/*
+ * Second: a control that already asks Tailwind for a ring gets no outline, so
+ * the two do not stack into a double ring. Naming the element as well as the
+ * class is what carries this past the rule above — (0,3,1) against (0,2,1).
+ */
+:root.admin-theme button.focus-visible\:ring-2:focus-visible,
+:root.admin-theme a.focus-visible\:ring-2:focus-visible {
+  outline: none;
+}
