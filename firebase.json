@@ -122,6 +122,20 @@
         "destination": "/__asset-not-found__"
       },
       {
+        "source": "/admin/scholarships",
+        "run": {
+          "serviceId": "student-center",
+          "region": "europe-west4"
+        }
+      },
+      {
+        "source": "/admin/scholarships/**",
+        "run": {
+          "serviceId": "student-center",
+          "region": "europe-west4"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }
