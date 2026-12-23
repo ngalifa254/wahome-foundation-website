@@ -36,13 +36,22 @@ function datePartsInNairobi(date = new Date()) {
 function dateString(year: number, month: number, day: number) {
   return String(year).padStart(4, "0") + "-" + String(month).padStart(2, "0") + "-" + String(day).padStart(2, "0");
 }
+/*
+ * A report date reads the way every other date in the admin reads —
+ * "Dec 1, 2026" — rather than the "Dec,01-2026" this used to write.
+ */
 export function formatReportDate(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
-  return MONTH_LABELS[Number(match[2]) - 1] + "," + match[3] + "-" + match[1];
+  return MONTH_LABELS[Number(match[2]) - 1] + " " + Number(match[3]) + ", " + match[1];
 }
+/*
+ * These date fields are typed into, so the parser stays deliberately wider
+ * than the formatter: the new "Dec 1, 2026", and the old "Dec,01-2026" that
+ * anyone who learned this screen already has in their fingers.
+ */
 function parseDisplayDate(value: string): string | null {
-  const match = /^([A-Za-z]{3}),(\d{2})-(\d{4})$/.exec(value);
+  const match = /^([A-Za-z]{3})[\s,]+(\d{1,2})[,\s-]\s*(\d{4})$/.exec(value.trim());
   if (!match) return null;
   const month = MONTH_LABELS.findIndex((label) => label.toLowerCase() === match[1].toLowerCase()) + 1;
   const day = Number(match[2]);
@@ -100,7 +109,7 @@ function formatMonthKey(value: string) {
   return match ? MONTH_LABELS[Number(match[2]) - 1] + " " + match[1] : value;
 }
 function MonthlyChart({rows, currency}: {rows: Array<{month: string; receivedAmount: number}>; currency: string}) {
-  return <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows} margin={{top: 8, right: 12, left: 8, bottom: 8}}><CartesianGrid stroke="#E5E8EB" vertical={false} /><XAxis dataKey="month" tickFormatter={formatMonthKey} tick={{fontSize: 11, fill: "#5B6670"}} tickLine={false} axisLine={{stroke: "#DDE3E8"}} /><YAxis tick={{fontSize: 11, fill: "#5B6670"}} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: currency, angle: -90, position: "insideLeft", fill: "#5B6670", fontSize: 11}} /><Tooltip labelFormatter={(label) => formatMonthKey(String(label))} formatter={(value: number) => [amountLabel(currency, value), "Received"]} /><Bar dataKey="receivedAmount" name="Received" fill="#2C6E9E" /></BarChart></ResponsiveContainer></div>;
+  return <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows} margin={{top: 8, right: 12, left: 8, bottom: 8}}><CartesianGrid stroke="var(--border)" vertical={false} /><XAxis dataKey="month" tickFormatter={formatMonthKey} tick={{fontSize: 11, fill: "var(--muted-foreground)"}} tickLine={false} axisLine={{stroke: "var(--border)"}} /><YAxis tick={{fontSize: 11, fill: "var(--muted-foreground)"}} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: currency, angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 11}} /><Tooltip labelFormatter={(label) => formatMonthKey(String(label))} formatter={(value: number) => [amountLabel(currency, value), "Received"]} /><Bar dataKey="receivedAmount" name="Received" fill="var(--primary)" /></BarChart></ResponsiveContainer></div>;
 }
 // One bar per month for each of the given currencies, read from the server's per-currency monthly rows.
 function monthRowsFor(byMonth: Array<{month: string; currency: string; receivedAmount: number}>, currencies: string[]) {
@@ -115,8 +124,8 @@ function monthRowsFor(byMonth: Array<{month: string; currency: string; receivedA
 }
 // Two currencies on one chart, each on its own axis, so amounts are never added together.
 function DualCurrencyChart({rows, left, right}: {rows: Array<Record<string, string | number>>; left: string; right: string}) {
-  const tick = {fontSize: 11, fill: "#5B6670"};
-  return <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows} margin={{top: 8, right: 12, left: 8, bottom: 8}}><CartesianGrid stroke="#E5E8EB" vertical={false} /><XAxis dataKey="month" tickFormatter={formatMonthKey} tick={tick} tickLine={false} axisLine={{stroke: "#DDE3E8"}} /><YAxis yAxisId={left} orientation="left" tick={tick} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: left, angle: -90, position: "insideLeft", fill: "#5B6670", fontSize: 11}} /><YAxis yAxisId={right} orientation="right" tick={tick} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: right, angle: 90, position: "insideRight", fill: "#5B6670", fontSize: 11}} /><Tooltip labelFormatter={(label) => formatMonthKey(String(label))} formatter={(value: number, name) => [amountLabel(String(name), value), String(name)]} /><Legend /><Bar yAxisId={left} dataKey={left} name={left} fill="#2C6E9E" /><Bar yAxisId={right} dataKey={right} name={right} fill="#DBA942" /></BarChart></ResponsiveContainer></div>;
+  const tick = {fontSize: 11, fill: "var(--muted-foreground)"};
+  return <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows} margin={{top: 8, right: 12, left: 8, bottom: 8}}><CartesianGrid stroke="var(--border)" vertical={false} /><XAxis dataKey="month" tickFormatter={formatMonthKey} tick={tick} tickLine={false} axisLine={{stroke: "var(--border)"}} /><YAxis yAxisId={left} orientation="left" tick={tick} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: left, angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 11}} /><YAxis yAxisId={right} orientation="right" tick={tick} tickLine={false} axisLine={false} width={72} tickFormatter={(value: number) => value.toLocaleString("en-US")} label={{value: right, angle: 90, position: "insideRight", fill: "var(--muted-foreground)", fontSize: 11}} /><Tooltip labelFormatter={(label) => formatMonthKey(String(label))} formatter={(value: number, name) => [amountLabel(String(name), value), String(name)]} /><Legend /><Bar yAxisId={left} dataKey={left} name={left} fill="var(--primary)" /><Bar yAxisId={right} dataKey={right} name={right} fill="var(--sky)" /></BarChart></ResponsiveContainer></div>;
 }
 function FactList({items}: {items: Array<{label: string; value: string}>}) {
   return <dl className="report-facts">{items.map((item) => <div key={item.label} className="report-fact"><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>;

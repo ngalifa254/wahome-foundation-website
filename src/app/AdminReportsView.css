@@ -100,7 +100,8 @@
  * table no longer needs a min-width to stay legible, and no longer scrolls
  * sideways on a phone.
  */
-.admin-data-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; border-bottom: 1px solid var(--border); }
+/* No border of its own: the last row's hairline is what closes the table. */
+.admin-data-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
 .admin-data-table { width: 100%; border-collapse: collapse; color: var(--foreground); font-size: 14px; }
 .admin-data-table thead { position: sticky; top: 0; z-index: 1; background: var(--background); }
 .admin-data-table th { height: 40px; border-bottom: 1px solid var(--border); padding: 0 16px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
@@ -229,6 +230,11 @@
 
 /* Settings: one section rhythm, one title style. */
 .admin-settings-section { padding: 24px 0; border-bottom: 1px solid var(--border); }
+/* Sections that end in a table, or hold only the pagination under one, are
+   closed by the table itself; a rule of their own stacked a second and a
+   third hairline under the team list. */
+.admin-settings-section:has(.admin-data-table-wrap), .admin-settings-section:has(.admin-pagination) { border-bottom: 0; }
+.admin-settings-section:has(.admin-pagination) { padding-top: 0; }
 .admin-section-title { margin: 0; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 18px; font-weight: 700; }
 .admin-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 32px; margin: 16px 0 0; font-size: 14px; }
 .admin-detail-grid dt { color: var(--muted-foreground); font-size: 13px; }
@@ -321,152 +327,176 @@
   .admin-cell-truncate { max-width: clamp(48px, calc(100vw - 275px), 115px); }
 }
 
-.report-filter-panel {
-  border-bottom: 1px solid #dde3e8;
-  padding: 2px 0 20px;
-}
+
+/*
+ * Reports, on the same tokens and the same scale as the rest of the admin:
+ * 14px body, 13px captions, 36px controls, a hairline of var(--border), and
+ * no colour that is not a variable. Nothing here is a new idea — it is the
+ * .admin-* language above applied to the one view that had its own.
+ */
+
+/* The filter bar sits above a hairline, like a page header's rule. */
+.report-filter-panel { border-bottom: 1px solid var(--border); padding: 0 0 24px; }
 
 .report-heading { margin-bottom: 16px; }
-.report-heading h2 { margin: 0; color: #1f3a52; font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
-.report-heading p { margin: 3px 0 0; color: #5b6670; font-size: 11px; }
+.report-heading h2 { margin: 0; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.report-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 14px; }
 
+/*
+ * Five controls, each wide enough for what it holds: the range, two dates,
+ * a currency, and the export. They keep their labels — unlike the list
+ * toolbars, a bare date field does not say what it is.
+ */
 .report-filter-grid {
   display: grid;
-  grid-template-columns: minmax(125px, 1fr) minmax(112px, .78fr) minmax(112px, .78fr) minmax(220px, 1.6fr) auto;
+  grid-template-columns: minmax(150px, 1fr) minmax(140px, .8fr) minmax(140px, .8fr) minmax(220px, 1.4fr) auto;
   align-items: start;
-  gap: 10px;
+  gap: 12px;
 }
 
-.report-filter-field {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 5px;
-  color: #435361;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-.report-filter-label { display: block; min-height: 15px; color: #435361; font-size: 11px; font-weight: 600; line-height: 15px; }
+.report-filter-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; color: var(--foreground); font-size: 14px; }
+.report-filter-label { display: block; color: var(--muted-foreground); font-size: 13px; font-weight: 500; line-height: 20px; }
 
 .report-filter-field select,
 .report-date-input,
 .report-currency-select select {
   width: 100%;
   height: 36px;
-  border: 1px solid #cbd4da;
-  border-radius: 5px;
-  background: #fff;
-  color: #1f3a52;
-  font: 400 12px Montserrat, Arial, sans-serif;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 14px;
 }
-
 .report-filter-field select,
-.report-currency-select select { padding: 0 10px; }
-.report-filter-field select:focus,
+.report-currency-select select { padding: 0 12px; }
+.report-filter-field select:focus-visible,
 .report-date-input:focus-within,
-.report-currency-select select:focus,
+.report-currency-select select:focus-visible,
 .report-calendar-button:focus-visible {
-  border-color: #2c6e9e;
-  outline: 2px solid #2c6e9e;
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
 .report-date-input { display: flex; align-items: stretch; overflow: hidden; }
-.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 9px; color: #1f3a52; font: 400 12px Montserrat, Arial, sans-serif; }
-.report-date-text:focus { outline: 0; }
-.report-calendar-button { display: grid; width: 36px; flex: 0 0 36px; place-items: center; border: 0; border-left: 1px solid #dde3e8; background: #fff; color: #2c6e9e; }
-.report-calendar-button:hover { background: #f1f4f7; }
-.report-field-error { margin: 0; color: #a33c35; font-size: 10px; font-weight: 500; }
-.report-calendar-popup { border: 1px solid #cbd4da; border-radius: 5px; box-shadow: 0 8px 24px #10202b1a; }
-.report-calendar-popup [data-selected-single="true"] { background: #2c6e9e; }
+.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px; }
+.report-date-text:focus, .report-date-text:focus-visible { outline: 0; }
+.report-calendar-button { display: grid; width: 36px; flex: 0 0 36px; place-items: center; border: 0; border-left: 1px solid var(--input); background: transparent; color: var(--muted-foreground); }
+.report-calendar-button:hover { background: var(--muted); color: var(--foreground); }
+.report-field-error { margin: 0; color: var(--destructive); font-size: 13px; font-weight: 500; }
+.report-calendar-popup { border: 0; border-radius: calc(var(--radius) + 2px); background: var(--popover); box-shadow: 0 10px 15px -3px color-mix(in oklab, var(--foreground) 12%, transparent), 0 4px 6px -4px color-mix(in oklab, var(--foreground) 12%, transparent); }
+.report-calendar-popup [data-selected-single="true"] { background: var(--primary); color: var(--primary-foreground); }
 
-.report-filter-actions { display: flex; min-height: 36px; align-items: end; gap: 8px; margin-top: 19px; }
+/* The export button lines up with the controls, not with their labels. */
+.report-filter-actions { display: flex; min-height: 36px; align-items: end; gap: 8px; margin-top: 26px; }
 .report-filter-actions > button { height: 36px; min-height: 36px; }
 
-.report-plain-message { padding: 15px 0; color: #5b6670; }
-.report-error-note { border: 1px solid #d6b3ad; border-left: 3px solid #a33c35; padding: 12px 14px; color: #743c37; }
+.report-plain-message { padding: 48px 0; color: var(--muted-foreground); text-align: center; }
+.report-error-note { border-radius: var(--radius); background: var(--brick-soft); padding: 12px 16px; color: var(--destructive); font-size: 14px; }
 .report-error-note p { margin: 0; }
 .report-error-note p + p { margin-top: 4px; }
 
-.report-answer { padding: 0 0 16px; border-bottom: 1px solid #dde3e8; }
-.report-answer > p:not(.report-date-basis) { margin: 0; color: #1f3a52; font-size: clamp(26px, 2.1vw, 28px); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.025em; line-height: 1.3; }
-.report-date-basis { margin: 6px 0 0; color: #5b6670; font-size: 11px; }
+/* The headline figure: the one number the page exists to give. */
+.report-answer { padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+.report-answer > p:not(.report-date-basis) { margin: 0; color: var(--foreground); font-size: clamp(24px, 2vw, 30px); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.25; }
+.report-date-basis { margin: 8px 0 0; color: var(--muted-foreground); font-size: 14px; }
 
-.report-summary-list { display: grid; gap: 17px; }
-.report-currency-summary { padding: 0 0 15px; border-bottom: 1px solid #dde3e8; }
-.report-currency-summary h3 { margin: 0 0 11px; color: #1f3a52; font-size: 12px; font-weight: 650; }
+.report-summary-list { display: grid; gap: 24px; }
+.report-currency-summary { padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+.report-currency-summary h3 { margin: 0 0 12px; color: var(--foreground); font-size: 15px; font-weight: 600; }
+
+/* A KPI row reads as one strip divided by hairlines, like the stat strips. */
 .report-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.report-kpi { min-width: 0; padding: 0 14px; border-left: 1px solid #dde3e8; }
+.report-kpi { min-width: 0; padding: 0 16px; border-left: 1px solid var(--border); }
 .report-kpi:first-child { padding-left: 0; border-left: 0; }
-.report-kpi p { margin: 0 0 4px; color: #5b6670; font-size: 10px; }
-.report-kpi strong { display: block; color: #1f3a52; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.report-kpi p { margin: 0 0 4px; color: var(--muted-foreground); font-size: 13px; }
+.report-kpi strong { display: block; color: var(--foreground); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
-.report-section { min-width: 0; padding-top: 2px; }
+.report-section { min-width: 0; }
 .report-section > h3,
-.report-section-heading h3 { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 650; }
-.report-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
-.report-section-heading p { margin: 3px 0 0; color: #5b6670; font-size: 10px; }
-.report-currency-select { display: flex; align-items: center; gap: 8px; color: #5b6670; font-size: 11px; font-weight: 600; }
-.report-currency-select select { width: auto; min-width: 86px; height: 36px; }
-.report-chart { width: 100%; height: 265px; margin: 0 0 8px; }
-.report-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: auto; }
-.report-table { width: 100%; border-collapse: collapse; color: #344653; font-size: 11px; }
-.report-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
-.report-table th { border-bottom: 1px solid #cbd4da; padding: 8px 10px; color: #435361; font-size: 10px; font-weight: 650; text-align: left; white-space: nowrap; }
-.report-table td { border-bottom: 1px solid #e8ecef; padding: 8px 10px; vertical-align: top; }
-.report-table tbody tr:hover { background: #f7f8f9; }
-.report-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.report-recent-table { min-width: 760px; }
-.report-status { font-weight: 600; text-transform: capitalize; }
-.report-status-verified, .report-status-confirmed { color: #287047; }
-.report-status-pending, .report-status-pledged { color: #946419; }
-.report-status-failed, .report-status-rejected { color: #a33c35; }
+.report-section-heading h3 { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.report-section-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; }
+.report-currency-select { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+.report-currency-select select { width: auto; min-width: 96px; height: 36px; }
+.report-chart { width: 100%; height: 280px; margin: 0 0 8px; }
 
-.report-warning-note { border: 1px solid #d9d0b9; border-left: 3px solid #dba942; padding: 12px 14px; color: #514a3c; }
-.report-warning-note h3 { margin: 0; color: #514a3c; font-size: 12px; font-weight: 650; }
-.report-warning-note p { margin: 4px 0 0; font-size: 11px; }
-.report-warning-note ul { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 18px; font-size: 11px; }
+/* Report tables are the admin table, at the admin's scale. */
+.report-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; color: var(--foreground); font-size: 14px; }
+.report-table thead { position: sticky; top: 0; z-index: 1; background: var(--background); }
+.report-table th { height: 40px; border-bottom: 1px solid var(--border); padding: 0 16px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
+.report-table td { border-bottom: 1px solid var(--border); padding: 12px 16px; vertical-align: middle; }
+.report-table th:first-child, .report-table td:first-child { padding-left: 0; }
+.report-table th:last-child, .report-table td:last-child { padding-right: 0; }
+.report-table tbody tr:hover { background: color-mix(in oklab, var(--muted) 40%, transparent); }
+.report-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-recent-table { min-width: 720px; }
+
+/*
+ * A status in a report is the same pill as a status in a list: one vocabulary
+ * for the whole admin, not a coloured word here and a badge there.
+ */
+.report-status { display: inline-block; border-radius: calc(var(--radius) - 4px); padding: 2px 8px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.report-status::first-letter { text-transform: uppercase; }
+.report-status-verified, .report-status-confirmed { background: var(--leaf-soft); color: var(--foreground); }
+.report-status-pending, .report-status-pledged { background: var(--marigold); color: var(--foreground); }
+.report-status-failed, .report-status-rejected { background: var(--brick-soft); color: var(--destructive); }
+
+.report-warning-note { border-radius: var(--radius); background: var(--marigold); padding: 12px 16px; color: var(--foreground); }
+.report-warning-note h3 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: 600; }
+.report-warning-note p { margin: 4px 0 0; font-size: 14px; }
+.report-warning-note ul { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
 
 .report-chart-block { display: grid; gap: 8px; }
-.report-chart-total { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 600; }
-.report-page-content { display: grid; gap: 18px; }
-.report-received-stats { display: flex; flex-wrap: wrap; border-bottom: 1px solid #dde3e8; padding: 0 0 14px; }
-.report-received-stat { display: flex; min-width: 190px; flex-direction: column; gap: 2px; padding: 0 18px; border-left: 1px solid #dde3e8; color: #5b6670; font-size: 11px; }
+.report-chart-total { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-page-content { display: grid; gap: 24px; }
+
+.report-received-stats { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0 0 20px; }
+.report-received-stat { display: flex; min-width: 190px; flex-direction: column; gap: 2px; padding: 0 20px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: 13px; }
 .report-received-stat:first-child { padding-left: 0; border-left: 0; }
-.report-received-stat strong { color: #1f3a52; font-size: 12px; font-weight: 650; }
-.report-received-stat span:last-child { color: #1f3a52; font-weight: 550; }
-.report-answer > p.report-count, .report-answer > p.report-warning-inline { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 500; letter-spacing: 0; line-height: 1.4; }
-.report-answer > p.report-warning-inline { margin-top: 6px; color: #5b6670; }
-.report-facts { margin: 0; border-top: 1px solid #dde3e8; }
-.report-fact { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid #e8ecef; font-size: 12px; }
-.report-fact dt { color: #5b6670; }
-.report-fact dd { margin: 0; color: #1f3a52; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.report-received-stat strong { color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-received-stat span:last-child { color: var(--foreground); font-weight: 500; }
+
+.report-answer > p.report-count, .report-answer > p.report-warning-inline { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 500; letter-spacing: 0; line-height: 1.5; }
+.report-answer > p.report-warning-inline { margin-top: 8px; color: var(--muted-foreground); }
+
+.report-facts { margin: 0; border-top: 1px solid var(--border); }
+.report-fact { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.report-fact dt { color: var(--muted-foreground); }
+.report-fact dd { margin: 0; color: var(--foreground); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+
 .report-summary-table { width: auto; min-width: 420px; }
-.report-warning-inline { margin-top: 7px; color: #755b22; font-size: 11px; }
-.report-warning-inline button { border: 0; background: transparent; padding: 0 2px; color: #2c6e9e; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.report-warning-inline ul { margin: 6px 0 0; padding-left: 18px; color: #5b6670; }
+.report-warning-inline { margin-top: 8px; color: var(--muted-foreground); font-size: 14px; }
+.report-warning-inline button { border: 0; background: transparent; padding: 0 2px; color: var(--primary); font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.report-warning-inline ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted-foreground); }
 .report-table th button { border: 0; background: transparent; padding: 0; color: inherit; font: inherit; text-align: inherit; }
-.report-table th button:focus-visible, .report-warning-inline button:focus-visible { outline: 2px solid #2c6e9e; outline-offset: 3px; }
+.report-table th button:focus-visible, .report-warning-inline button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 
 @media (max-width: 1150px) {
   .report-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .report-filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
-  .report-filter-actions { margin-top: 0; }
+  .report-filter-actions { grid-column: 1 / -1; justify-content: flex-end; margin-top: 0; }
 }
 
 @media (max-width: 560px) {
-  .admin-report-view { gap: 18px; }
-  .report-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .admin-report-view { gap: 20px; }
+  .report-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .report-filter-actions { grid-column: auto; justify-content: stretch; }
   .report-filter-actions button { flex: 1 1 0; }
-  .report-heading h2 { font-size: 17px; }
-  .report-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
-  .report-kpi:nth-child(3) { padding-left: 0; border-left: 0; }
+  .report-heading h2 { font-size: 18px; }
+  .report-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; }
+  .report-kpi { padding: 0 12px; }
+  .report-kpi:nth-child(odd) { padding-left: 0; border-left: 0; }
   .report-section-heading { align-items: start; }
-  .report-chart { height: 230px; }
+  .report-chart { height: 240px; }
   .report-date-basis { max-width: 100%; }
-  .report-received-stats { gap: 10px 0; }
-  .report-received-stat { min-width: 0; width: 50%; padding: 0 10px; }
+  .report-received-stats { gap: 16px 0; }
+  .report-received-stat { min-width: 0; width: 50%; padding: 0 12px; }
   .report-received-stat:nth-child(odd) { padding-left: 0; border-left: 0; }
+  /* Same budget as the list tables: 8px of padding, nothing on the edges. */
+  .report-table th, .report-table td { padding-left: 8px; padding-right: 8px; }
+  .report-table th:first-child, .report-table td:first-child { padding-left: 0; }
+  .report-table th:last-child, .report-table td:last-child { padding-right: 0; }
 }
