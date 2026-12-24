@@ -2,6 +2,7 @@ import wahomeSlideshow from "@/imports/wahome_foundation_slideshow.mp4";
 import image_mentorship_1 from "@/imports/mentorship-1.jpg";
 import image_DSC_0332 from "@/imports/DSC_0332.jpg";
 import image_DSC_0445 from "@/imports/DSC_0445.jpg";
+import image_prize_giving_collage from "@/imports/prize-giving-collage.webp";
 import image_Prizegiving_What_we_do from "@/imports/Prizegiving-What-we-do.png";
 import image_wells_of_hope from "@/imports/wells_of_hope.jpg";
 import image_fundeducation from "@/imports/fundeducation.jpg";
@@ -1418,11 +1419,11 @@ function HomePage({ onNav, onOpenEventDialog, onPartnersClick }: { onNav: NavHan
 
       <section className="layout programmes-section" id="our-work"><div className="section-heading"><div><span className="eyebrow">How we make a difference</span><h2>Our programmes</h2></div><p>Education, clean water, and mentorship.<br />Connected pathways to a brighter future.</p></div><div className="programme-grid">{programmes.map(programme => <article className="programme-card" key={programme.page}><button className="programme-image" onClick={() => onNav(programme.page)} aria-label={`Explore ${programme.title}`}><img src={programme.image} alt={programme.title} loading="lazy" /></button><div className="programme-body"><span className="eyebrow">{programme.category}</span><h3>{programme.title}</h3><p>{programme.description}</p><button className="text-link" onClick={() => onNav(programme.page)}>Explore programme <ArrowRight size={17} /></button></div></article>)}</div></section>
 
-      <section className="community-feature" style={{backgroundImage:`url(${image_DSC_0445})`}}><div className="layout"><div className="feature-panel"><span className="eyebrow">Celebrating the next generation</span><h2>When one child succeeds,<br />a community rises.</h2><p>Our annual Prize Giving Day brings students, families, teachers, and supporters together to celebrate hard work—and all that comes next.</p><button className="button button-outline" onClick={() => onNav("prize")}>Discover prize giving <ArrowRight size={17} /></button></div></div></section>
+      <section className="community-feature" style={{backgroundImage:`url(${image_prize_giving_collage})`}}><div className="layout"><div className="feature-panel"><span className="eyebrow">Celebrating the next generation</span><h2>When one child succeeds,<br />a community rises.</h2><p>Our annual Prize Giving Day brings students, families, teachers, and supporters together to celebrate hard work—and all that comes next.</p><button className="button button-outline" onClick={() => onNav("prize")}>Discover prize giving <ArrowRight size={17} /></button></div></div></section>
 
       <section className="layout approach-section"><div className="approach-heading"><span className="eyebrow">Our approach</span><h2>People at the heart<br />of every possibility.</h2><p>Lasting change grows from local relationships, shared purpose, and support that meets people where they are.</p><button className="button button-green" onClick={() => onNav("about")}>Get to know us <ArrowRight size={17} /></button></div><div className="approach-grid">{[{Icon:Handshake,title:"Community first",text:"Working alongside families, schools, and local leaders to respond to real needs."},{Icon:Heart,title:"Personal support",text:"Seeing the person behind every scholarship, every ambition, and every new beginning."},{Icon:GraduationCap,title:"Long-term commitment",text:"Creating pathways through education, essential resources, and ongoing guidance."},{Icon:TrendingUp,title:"Opportunity in action",text:"Connecting the next generation with the tools and people to move forward."}].map(({Icon,title,text}) => <div key={title}><span className="approach-icon"><Icon size={22} strokeWidth={1.6} /></span><h3>{title}</h3><p>{text}</p></div>)}</div></section>
 
-      <section className="scholar-section"><div className="layout scholar-grid"><img src={alexPhoto} alt="Alex Karani, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Foundation helped me join High School and gave me hope of pursuing a career in Agricultural Engineering.”</blockquote><p className="quote-credit"><strong>Alex Karani</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship", { section: "scholars" })}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
+      <section className="scholar-section"><div className="layout scholar-grid"><img src={jedidahPhoto} alt="Jedidah Watetu, a Wahome Foundation scholar" loading="lazy" /><div className="scholar-quote"><span className="eyebrow">The people behind the impact</span><h2>A chance to learn.<br />A future to imagine.</h2><blockquote>“The Wahome Foundation’s support helped me join high school. I hope to become a doctor in the future.”</blockquote><p className="quote-credit"><strong>Jedidah Watetu</strong><span>Wahome Foundation scholar</span></p><button className="text-link" onClick={() => onNav("scholarship", { section: "scholars" })}>Meet our scholars <ArrowRight size={17} /></button></div></div></section>
 
       <section className="layout news-section"><div className="section-heading"><div><span className="eyebrow">From our community</span><h2>Stories & updates</h2></div><p>The people, partnerships, and everyday<br />actions that move our mission forward.</p></div><div className="grid md:grid-cols-3 gap-6">{blogNewsItems.map((item,i) => <MediaCard key={i} {...item} />)}</div></section>
 
@@ -1934,18 +1935,6 @@ function ScholarshipPage({
           <div className="space-y-6">
             {[
               {
-                name: "Alex Karani",
-                label: "FUTURE AGRONOMIST",
-                headline: "A chance to learn.\nA future to imagine.",
-                quote:
-                  "The Foundation helped me join high school and gave me hope of pursuing a career in Agricultural Engineering.",
-                context:
-                  "Alex is now in Grade 10 at Ontilili Boys. With the Foundation’s support covering for his education, he is working toward his goals, with his sights set on Agricultural Engineering.",
-                photo: alexPhoto,
-                objectPosition: "object-[center_15%]",
-                headlineSize: "text-[clamp(2.15rem,3.4vw,3.15rem)]",
-              },
-              {
                 name: "Jedidah Watetu",
                 label: "FUTURE DOCTOR",
                 headline: "Today a student.\nTomorrow a doctor.",
@@ -1956,6 +1945,18 @@ function ScholarshipPage({
                 photo: jedidahPhoto,
                 objectPosition: "object-[center_15%]",
                 headlineSize: "text-[clamp(2.05rem,3.1vw,2.9rem)]",
+              },
+              {
+                name: "Alex Karani",
+                label: "FUTURE AGRONOMIST",
+                headline: "A chance to learn.\nA future to imagine.",
+                quote:
+                  "The Foundation helped me join high school and gave me hope of pursuing a career in Agricultural Engineering.",
+                context:
+                  "Alex is now in Grade 10 at Ontilili Boys. With the Foundation’s support covering for his education, he is working toward his goals, with his sights set on Agricultural Engineering.",
+                photo: alexPhoto,
+                objectPosition: "object-[center_15%]",
+                headlineSize: "text-[clamp(2.15rem,3.4vw,3.15rem)]",
               },
               {
                 name: "James Ndungu",
