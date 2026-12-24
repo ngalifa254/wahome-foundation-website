@@ -44,3 +44,21 @@ if (useEmulators && functions) {
   connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   console.info("Firebase client connected to the local Functions emulator.");
 }
+
+// A dev server without VITE_USE_EMULATORS=true is wired to the real project:
+// every sign-in, read and write goes to live data. That is sometimes what you
+// want, so this warns rather than refuses - but it should never be a surprise.
+if (import.meta.env.DEV && !useEmulators) {
+  console.warn(
+    "%cThis dev server is NOT using the Firebase emulators.",
+    "font-weight:bold",
+    "\n\nVITE_USE_EMULATORS is " +
+      (import.meta.env.VITE_USE_EMULATORS === undefined
+        ? "not set"
+        : JSON.stringify(import.meta.env.VITE_USE_EMULATORS)) +
+      ", so the client is talking to the real Firebase project " +
+      (firebaseConfig.projectId || "(none configured)") +
+      ". Sign-ins, reads and writes affect live data." +
+      "\nSet VITE_USE_EMULATORS=true in .env.development.local and restart to use the emulators."
+  );
+}

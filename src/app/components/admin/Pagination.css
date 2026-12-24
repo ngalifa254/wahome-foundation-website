@@ -1,8 +1,24 @@
-.admin-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-top: 1px solid #dde3e8; padding: 11px 0 0; color: #5b6670; font: 400 11px Montserrat, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+/* Pagination, on the admin tokens. Sits under a table's closing hairline, so
+   it carries no rule of its own. */
+.admin-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 16px 0 0; color: var(--muted-foreground); font-size: 14px; font-variant-numeric: tabular-nums; }
 .admin-pagination-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.admin-pagination-label { display: inline-flex; align-items: center; gap: 6px; color: #5b6670; font-size: 10px; }
-.admin-pagination select, .admin-pagination-button { min-height: 32px; border: 1px solid #cbd4da; border-radius: 5px; background: #fff; padding: 0 8px; color: #1f3a52; font: 500 10px Montserrat, Arial, sans-serif; }
-.admin-pagination-button { min-width: 62px; color: #2c6e9e; }
-.admin-pagination-button:disabled { cursor: not-allowed; color: #89939b; background: #fff; }
-.admin-pagination select:focus-visible, .admin-pagination-button:focus-visible { outline: 2px solid #2c6e9e; outline-offset: 2px; }
-@media (max-width: 560px) { .admin-pagination { align-items: flex-start; } .admin-pagination-controls { justify-content: flex-start; } }
+.admin-pagination-label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 14px; }
+.admin-pagination select, .admin-pagination-button { height: 40px; min-height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card); padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px; font-weight: 500; transition: background-color 150ms; }
+/* The rows-per-page select is a field, so it takes 16px on a phone to stop
+   iOS Safari zooming on focus. The Previous/Next buttons are not fields and
+   never trigger it, so they stay at 14px. */
+.admin-pagination select { font-size: 16px; }
+@media (min-width: 768px) { .admin-pagination select { font-size: 14px; } }
+.admin-pagination-button { min-width: 84px; }
+.admin-pagination-button:hover:not(:disabled) { background: var(--muted); }
+.admin-pagination-button:disabled { cursor: not-allowed; opacity: .5; background: var(--background); }
+/* On a phone the controls take two tidy rows — the page size, then the pair of
+   buttons sharing the width — rather than one ragged row that wrapped wherever
+   it ran out, stranding "Next" on a line of its own and breaking "Rows per
+   page" across two. */
+@media (max-width: 560px) {
+  .admin-pagination { align-items: stretch; }
+  .admin-pagination-controls { flex-wrap: wrap; justify-content: space-between; width: 100%; }
+  .admin-pagination-label { flex: 1 0 100%; white-space: nowrap; }
+  .admin-pagination-button { flex: 1 1 0; min-width: 0; padding: 0 16px; }
+}

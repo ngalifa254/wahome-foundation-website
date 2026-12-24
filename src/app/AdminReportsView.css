@@ -1,295 +1,545 @@
+/*
+ * The shared dashboard language, on Student Center's tokens.
+ *
+ * Every colour here is a variable from src/styles/admin-theme.css, which the
+ * dashboard scopes to itself. There are no hexes: a colour that is not a token
+ * is a bug. Sizes follow the student-center type scale — 12px badges and meta,
+ * 13px table heads, 14px for everything else — and its spacing: 16px cell
+ * padding, 12px rows, hairline rules instead of boxes.
+ */
+
 .admin-report-view {
   display: grid;
   gap: 24px;
-  color: #1f3a52;
-  font-family: Montserrat, Arial, sans-serif;
-  font-size: 13px;
+  color: var(--foreground);
+  font-size: 14px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
-/* Shared dashboard language for the non-report admin views. */
-.admin-list-view { display: grid; gap: 16px; color: #1f3a52; font: 400 12px/1.5 Montserrat, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+.admin-list-view {
+  display: grid;
+  gap: 24px;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A grid item will not shrink below its content's min-content width unless it
    is told to, so a wide table inside one widens the whole page instead of
    scrolling in its own box. These let the item shrink; the table then scrolls
    inside its wrap. */
 .admin-list-view > *, .admin-report-view > *, .report-page-content > *, .report-summary-list > * { min-width: 0; }
-.admin-view-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; padding-bottom: 13px; border-bottom: 1px solid #dde3e8; }
-.admin-view-heading h2 { margin: 0; color: #1f3a52; font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
-.admin-view-heading p { margin: 3px 0 0; color: #5b6670; font-size: 11px; }
-/* Views whose title already appears in the top bar: keep only the toolbar and tabs. */
-.admin-view-heading-bare { border-bottom: 0; padding-bottom: 0; }
+
+.admin-view-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.admin-view-heading h2 { margin: 0; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 18px; font-weight: 700; }
+.admin-view-heading p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 14px; }
+/* Views whose title already appears in the page header: keep only the toolbar and tabs. */
+.admin-view-heading-bare { border-bottom: 0; padding-bottom: 0; flex-direction: column; align-items: stretch; gap: 12px; }
 .admin-capacity { grid-column: 1 / -1; padding-left: 0; border-left: 0; }
-/* One toolbar for every list page: labelled fields, then buttons, all sharing a bottom edge. */
-.admin-view-tools { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start; gap: 12px; }
+
+/*
+ * Toolbar. One row, wrapping: the search box, then the filters, then the
+ * actions pushed to the right. The fields carry no visible label — each
+ * select's resting value already names it ("All currencies", "All methods") —
+ * so nothing has to be nudged down past a label row to line up, which is what
+ * the old 19px top margins were doing.
+ */
+.admin-view-tools { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 12px; }
 /* Registrations: tabs on their own row, toolbar underneath. Its own column, so it does not depend on heading rules. */
-.admin-toolbar-stack { display: flex; min-width: 0; flex-direction: column; align-items: stretch; gap: 12px; }
-.admin-tabs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; border-bottom: 1px solid #dde3e8; }
-/* Buttons sit level with the 36px fields: skip the 19px label row (15px label + 4px gap). */
-.admin-view-tools > .admin-secondary-button, .admin-view-tools > .admin-primary-button { margin-top: 19px; }
-.admin-view-heading-bare { flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 0; }
-/* Shared controls: one search field, one row of filters, one button style. Every control is 36px high. */
-/* Shared search box (SearchInput): 36px tall, 1px border, 6px radius; 320px on desktop. */
-.admin-search-box { position: relative; display: flex; align-items: center; box-sizing: border-box; width: min(100%, 360px); min-width: min(260px, 100%); height: 40px; margin: 0; padding: 0 4px 0 10px; gap: 6px; border: 1px solid #cbd4da; border-radius: 6px; background: #fff; color: #5b6670; }
-.admin-search-box:focus-within { border-color: #2c6e9e; box-shadow: 0 0 0 2px #2c6e9e; }
-.admin-search-box > input { flex: 1 1 auto; width: 100%; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; padding: 0; color: #1f3a52; font: 400 12px Montserrat, Arial, sans-serif; appearance: none; -webkit-appearance: none; }
-.admin-search-box > input:focus, .admin-search-box > input:focus-visible { outline: 0; box-shadow: none; }
-.admin-search-box > input::placeholder { color: #5b6670; }
-.admin-search-box > input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-.admin-search-icon { flex: 0 0 auto; color: #5b6670; }
-.admin-search-clear { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: #5b6670; cursor: pointer; }
-.admin-search-clear:hover { background: #f1f4f7; color: #1f3a52; }
-.admin-search-clear:focus-visible { outline: 2px solid #2c6e9e; outline-offset: 1px; }
-.admin-search-clear { margin-right: 4px; }
-.admin-toolbar { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.admin-field { display: grid; min-width: 0; gap: 4px; }
-.admin-field-label { color: #435361; font: 600 11px/15px Montserrat, Arial, sans-serif; }
-.admin-field select { height: 36px; min-height: 36px; }
-.admin-toggle { display: inline-flex; height: 40px; align-items: center; gap: 7px; border: 1px solid #cbd4da; border-radius: 5px; background: #fff; padding: 0 10px; color: #435361; font: 500 12px Montserrat, Arial, sans-serif; white-space: nowrap; }
-.admin-toggle input { width: 14px; height: 14px; accent-color: #2c6e9e; }
+.admin-toolbar-stack { display: flex; min-width: 0; flex-direction: column; align-items: stretch; gap: 16px; }
+.admin-tabs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; border-bottom: 1px solid var(--border); }
+.admin-toolbar { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 12px; }
+.admin-field { display: flex; min-width: 0; align-items: center; }
+/* Kept for the few places that still want a visible caption above a control. */
+.admin-field-label { color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+.admin-view-tools .admin-field-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/*
+ * Search, exactly as Student Center builds it: `relative w-full max-w-sm`
+ * holding one Input with `pl-9`, and a magnifier absolutely placed at
+ * `left-3 top-1/2 -translate-y-1/2`. The box is the input — the wrapper paints
+ * nothing. This used to be a bordered <form> wrapping a bordered <input>,
+ * because `.admin-list-view input:not([type=checkbox])` (0,2,1) outranks
+ * `.admin-search-box > input` (0,1,1) and re-applied the field border inside
+ * the form, drawing a second box 1px in from the first.
+ *
+ * It takes the room the filters leave, up to Student Center's 384px. The
+ * wrapper needs the flex basis, not the form — a flex item shrinks to its
+ * content first, which is what used to hold the box at 225px and clip its
+ * placeholder mid-word.
+ */
+.admin-search-wrap { flex: 1 1 280px; max-width: 384px; }
+.admin-search-box { position: relative; display: block; box-sizing: border-box; width: min(100%, 384px); min-width: min(240px, 100%); margin: 0; padding: 0; border: 0; background: none; }
+/*
+ * pl-9: clear of the icon. pr-10 only while the clear button is there.
+ * Spelt out to (0,3,1) so it outranks the shared field rule below, which sets
+ * `padding: 0 12px` as a shorthand at (0,2,1) and later in the file.
+ */
+.admin-search-box > input[type="search"].admin-search-input { width: 100%; padding-left: 36px; }
+.admin-search-box:has(.admin-search-clear) > input[type="search"].admin-search-input { padding-right: 40px; }
+.admin-search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* left-3 top-1/2 -translate-y-1/2, and never in the way of the caret. */
+.admin-search-icon { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; color: var(--muted-foreground); }
+.admin-search-clear { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: calc(var(--radius) - 2px); background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.admin-search-clear:hover { background: var(--muted); color: var(--foreground); }
+
+/* "Show test records" and friends: a control that reads as a field, so it
+   takes the fields' height and radius. */
+.admin-toggle { display: inline-flex; height: 40px; align-items: center; gap: 8px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card); padding: 0 12px; color: var(--foreground); font-size: 14px; white-space: nowrap; }
+.admin-toggle input { width: 15px; height: 15px; accent-color: var(--primary); }
+
+/*
+ * Every field in the admin, on Student Center's numbers: `h-10 rounded-md
+ * border-input bg-card px-3 text-sm`. 40px, not the 36px this carried before,
+ * and the radius is the md step (6px) rather than the base one (8px).
+ *
+ * Reports is in the list because its root is .admin-report-view, not
+ * .admin-list-view, and its search field is the same component.
+ */
+.admin-list-view input:not([type="checkbox"]), .admin-list-view select, .admin-list-view textarea,
+.admin-report-view input:not([type="checkbox"]), .admin-report-view select, .admin-report-view textarea,
+.admin-form input:not([type="checkbox"]), .admin-form select, .admin-form textarea {
+  height: 40px; min-height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card);
+  padding: 0 12px; color: var(--foreground); font: inherit; font-size: 16px;
+}
+/*
+ * Fields are 16px on a phone and 14px from Tailwind's md up - the shared
+ * ui/Input's `text-base md:text-sm`, in CSS. The design system asks for 14px,
+ * but iOS Safari zooms the whole page when a field under 16px takes focus, and
+ * it does not zoom back out. The md breakpoint is past every iPhone in
+ * portrait, so the design system's size is what any desktop sees.
+ */
+@media (min-width: 768px) {
+  .admin-list-view input:not([type="checkbox"]), .admin-list-view select, .admin-list-view textarea,
+  .admin-report-view input:not([type="checkbox"]), .admin-report-view select, .admin-report-view textarea,
+  .admin-form input:not([type="checkbox"]), .admin-form select, .admin-form textarea { font-size: 14px; }
+}
+.admin-list-view textarea, .admin-report-view textarea, .admin-form textarea { height: auto; padding: 8px 12px; line-height: 1.5; }
+.admin-list-view input::placeholder, .admin-report-view input::placeholder, .admin-form input::placeholder,
+.admin-list-view textarea::placeholder, .admin-form textarea::placeholder { color: var(--muted-foreground); }
+/* ring-2 ring-ring: 2px hugging the border, no gap, the way Student Center draws it. */
+.admin-list-view input:focus-visible, .admin-list-view select:focus-visible, .admin-list-view textarea:focus-visible,
+.admin-report-view input:focus-visible, .admin-report-view select:focus-visible, .admin-report-view textarea:focus-visible,
+.admin-form input:focus-visible, .admin-form select:focus-visible, .admin-form textarea:focus-visible {
+  border-color: var(--ring); outline: 2px solid var(--ring); outline-offset: 0;
+}
+.admin-field select, .admin-filter-select { height: 40px; min-height: 40px; }
 .admin-toolbar .admin-secondary-button, .admin-toolbar .admin-primary-button { white-space: nowrap; }
-.admin-primary-button:disabled, .admin-secondary-button:disabled { opacity: .6; cursor: not-allowed; }
-.admin-list-view input:not([type="checkbox"]), .admin-list-view select, .admin-form input:not([type="checkbox"]), .admin-form select { min-height: 36px; border: 1px solid #cbd4da; border-radius: 5px; background: #fff; padding: 0 10px; color: #1f3a52; font: 400 12px Montserrat, Arial, sans-serif; }
-.admin-list-view input:focus, .admin-list-view select:focus, .admin-form input:focus, .admin-form select:focus { border-color: #2c6e9e; outline: 2px solid #2c6e9e; outline-offset: 2px; }
-/* Toolbar row: the search box, filters and buttons share one 40px height. */
-.admin-field select, .admin-view-tools > .admin-secondary-button, .admin-view-tools > .admin-primary-button, .admin-toolbar .admin-secondary-button, .admin-toolbar .admin-primary-button { height: 40px; min-height: 40px; }
-.admin-search-box { height: 40px; }
-.admin-data-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: auto; }
-.admin-data-table { width: 100%; min-width: 700px; border-collapse: collapse; color: #344653; font-size: 11px; }
-.admin-data-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
-.admin-data-table th { border-bottom: 1px solid #cbd4da; padding: 8px 10px; color: #435361; font-size: 10px; font-weight: 650; text-align: left; white-space: nowrap; }
-.admin-data-table td { max-width: 280px; border-bottom: 1px solid #e8ecef; padding: 8px 10px; vertical-align: middle; }
-.admin-data-table tbody tr:hover { background: #f7f8f9; }
+.admin-primary-button:disabled, .admin-secondary-button:disabled, .admin-quiet-button:disabled { opacity: .5; cursor: not-allowed; }
+
+/*
+ * Table. No outer border, no zebra, no boxes: a hairline under the head, a
+ * hairline under each row, and a hairline closing the table off. Columns drop
+ * at a breakpoint rather than squashing — see .admin-col-* below — so the
+ * table no longer needs a min-width to stay legible, and no longer scrolls
+ * sideways on a phone.
+ */
+/* No border of its own: the last row's hairline is what closes the table. */
+.admin-data-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
+.admin-data-table { width: 100%; border-collapse: collapse; color: var(--foreground); font-size: 14px; }
+.admin-data-table thead { position: sticky; top: 0; z-index: 1; background: var(--background); }
+.admin-data-table th { height: 40px; border-bottom: 1px solid var(--border); padding: 0 16px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
+.admin-data-table td { border-bottom: 1px solid var(--border); padding: 12px 16px; vertical-align: middle; }
+.admin-data-table tbody tr:hover { background: color-mix(in oklab, var(--muted) 40%, transparent); }
+.admin-data-table .nowrap { white-space: nowrap; }
 .admin-data-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.admin-cell-truncate { display: block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-status { display: inline-flex; align-items: center; gap: 6px; color: #5b6670; font-size: 11px; text-transform: capitalize; white-space: nowrap; }
-.admin-status::before { width: 6px; height: 6px; border-radius: 50%; background: #89939b; content: ""; }
-.admin-status[data-status="verified"], .admin-status[data-status="confirmed"] { color: #287047; }
-.admin-status[data-status="verified"]::before, .admin-status[data-status="confirmed"]::before { background: #287047; }
-.admin-status[data-status="pending"], .admin-status[data-status="pledged"], .admin-status[data-status="new"] { color: #946419; }
-.admin-status[data-status="pending"]::before, .admin-status[data-status="pledged"]::before, .admin-status[data-status="new"]::before { background: #dba942; }
-.admin-status[data-status="failed"], .admin-status[data-status="rejected"], .admin-status[data-status="cancelled"] { color: #a33c35; }
-.admin-status[data-status="cancelled"]::before { background: #a33c35; }
-.admin-status[data-status="failed"]::before, .admin-status[data-status="rejected"]::before { background: #a33c35; }
-.admin-state-message { padding: 18px 0; color: #5b6670; }
-.admin-state-message[role="alert"] { border: 1px solid #d6b3ad; border-left: 3px solid #a33c35; padding: 12px 14px; color: #743c37; }
-.admin-note { border: 1px solid #d9d0b9; border-left: 3px solid #dba942; padding: 10px 12px; color: #514a3c; }
-.admin-stat-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 18px 0 2px; border-top: 1px solid #dde3e8; border-bottom: 1px solid #dde3e8; }
+/*
+ * A truncating cell is `nowrap`, so its max-width is its min-width too: this
+ * cap is what the column actually takes, at every width above a phone. It does
+ * not grow with the window, because the window does not grow alone — 1536px
+ * is also where the last three columns arrive, so there is no surplus there to
+ * spend on a wider name. The full value stays in the cell's title attribute.
+ */
+.admin-cell-truncate { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Second line inside a table cell (e.g. the email under a donor's name). */
+.admin-cell-sub { display: block; margin-top: 2px; color: var(--muted-foreground); font-size: 13px; }
+
+/*
+ * Columns drop, they never shrink. Each class goes on a <th> and its <td>s
+ * together, so a column always leaves whole.
+ *
+ * The tiers are keyed to the content width, not the viewport, because the two
+ * do not move together: the rail is 64px below lg and 240px at lg and above,
+ * so a 1024px laptop has only 64px more table than a 768px tablet — 705px
+ * against 641px — while a 1280px window has 961px and a 1536px one 1217px.
+ * A tier at every Tailwind breakpoint therefore puts a whole new column into
+ * those 64px and the table scrolls sideways; the lg set waits for 1280 and the
+ * xl set for 1440 instead. Identity, status and the ⋯ menu are what fit the
+ * 263px a phone has, which is also the set Student Center keeps on a phone, so
+ * everything else — money included — starts at md.
+ */
+.admin-col-md, .admin-col-lg, .admin-col-xl, .admin-col-2xl { display: none; }
+@media (min-width: 768px) { .admin-col-md { display: table-cell; } }
+@media (min-width: 1280px) { .admin-col-lg { display: table-cell; } }
+@media (min-width: 1440px) { .admin-col-xl { display: table-cell; } }
+@media (min-width: 1536px) { .admin-col-2xl { display: table-cell; } }
+
+/*
+ * Nothing is lost when a column goes. What the row cannot do without — its
+ * money, its organization, its email — moves into the primary cell as a second
+ * muted line for exactly as long as its column is away. The two are never on
+ * screen together.
+ */
+.admin-sub-md, .admin-sub-lg { display: block; }
+@media (min-width: 768px) { .admin-sub-md { display: none; } }
+@media (min-width: 1280px) { .admin-sub-lg { display: none; } }
+
+/*
+ * Status pill. Five tones and no sixth: success, waiting, stopped, and muted
+ * for anything unrecognised. The pill replaced a coloured dot and coloured
+ * label, which put the whole burden of the distinction on hue.
+ *
+ * The label is sentence case whatever it arrives as. `text-transform:
+ * capitalize` would have made "Payment confirmed" into "Payment Confirmed";
+ * ::first-letter lifts only the first letter, so a raw status such as
+ * "verified" and a written label such as "School entry" both come out right.
+ */
+.admin-status { display: inline-block; white-space: nowrap; line-height: 20px; border-radius: calc(var(--radius) - 4px); padding: 2px 8px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+.admin-status[data-status="verified"], .admin-status[data-status="confirmed"] { background: var(--leaf-soft); color: var(--foreground); }
+.admin-status[data-status="pending"], .admin-status[data-status="pledged"], .admin-status[data-status="new"] { background: var(--marigold); color: var(--foreground); }
+.admin-status[data-status="failed"], .admin-status[data-status="rejected"], .admin-status[data-status="cancelled"] { background: var(--brick-soft); color: var(--destructive); }
+.admin-status::first-letter { text-transform: uppercase; }
+
+/* A row that is only there to say something: loading, empty, or an error. */
+.admin-state-message { padding: 48px 0; color: var(--muted-foreground); text-align: center; }
+.admin-state-message[role="alert"] { border-radius: var(--radius); background: var(--brick-soft); padding: 8px 16px; color: var(--destructive); text-align: left; }
+.admin-note { border-radius: var(--radius); background: var(--marigold); padding: 8px 16px; color: var(--foreground); }
+.admin-test-label { display: inline-block; margin-left: 8px; border-radius: calc(var(--radius) - 4px); background: var(--sky-soft); padding: 1px 6px; color: var(--foreground); font-size: 11px; font-weight: 500; }
+
+/* A strip of figures, divided by rules rather than boxed into cards. */
+.admin-stat-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .admin-registration-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .admin-stat-strip-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.admin-stat { min-width: 0; padding: 13px 16px; border-left: 1px solid #dde3e8; }
+.admin-stat { min-width: 0; padding: 16px; border-left: 1px solid var(--border); }
 .admin-stat:first-child { padding-left: 0; border-left: 0; }
-.admin-stat-label { margin: 0 0 4px; color: #5b6670; font-size: 10px; }
-.admin-stat-value { margin: 0; color: #1f3a52; font-size: 16px; font-weight: 600; }
-.admin-category-breakdown { margin: 20px 0 18px; padding-bottom: 16px; border-bottom: 1px solid #dde3e8; color: #1f3a52; }
-.admin-category-breakdown h3 { margin: 0 0 8px; color: #1f3a52; font-size: 13px; font-weight: 650; }
-.admin-segmented { justify-self: start; display: inline-flex; height: 36px; border: 1px solid #2c6e9e; border-radius: 6px; overflow: hidden; background: #fff; }
-.admin-segmented button { padding: 0 16px; border: 0; background: #fff; color: #2c6e9e; font: 600 12px Montserrat, Arial, sans-serif; cursor: pointer; white-space: nowrap; }
-.admin-segmented button + button { border-left: 1px solid #2c6e9e; }
-.admin-segmented button:hover:not([aria-pressed="true"]) { background: #f1f4f7; }
-.admin-segmented button[aria-pressed="true"] { background: #2c6e9e; color: #fff; }
-.admin-segmented button:focus-visible { outline: 2px solid #2c6e9e; outline-offset: -2px; }
-.admin-category-breakdown .admin-data-table { min-width: 0; }
-.admin-category-breakdown .admin-data-table th, .admin-category-breakdown .admin-data-table td { padding: 6px 8px; }
-.admin-donation-summary { padding-bottom: 12px; border-bottom: 1px solid #dde3e8; }
-.admin-currency-totals { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.admin-stat-label { margin: 0 0 4px; color: var(--muted-foreground); font-size: 13px; }
+.admin-stat-value { margin: 0; color: var(--foreground); font-size: 18px; font-weight: 600; }
+.admin-category-breakdown { margin: 0; padding-bottom: 24px; border-bottom: 1px solid var(--border); color: var(--foreground); }
+.admin-category-breakdown h3 { margin: 0 0 12px; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 18px; font-weight: 700; }
+.admin-category-breakdown .admin-data-table th, .admin-category-breakdown .admin-data-table td { padding-left: 0; }
+.admin-donation-summary { padding-bottom: 24px; border-bottom: 1px solid var(--border); }
+.admin-currency-totals { display: flex; flex-wrap: wrap; gap: 12px 32px; }
 .admin-currency-total { min-width: 190px; }
-.admin-currency-total .admin-stat-value span { color: #5b6670; font-size: 12px; font-weight: 500; }
-.admin-donation-currency-note { margin: 8px 0 0; color: #5b6670; font-size: 10px; }
-.admin-test-label { display: inline-block; margin-left: 6px; color: #946419; font-size: 9px; font-weight: 650; }
-.admin-form { color: #1f3a52; font: 400 12px/1.5 Montserrat, Arial, sans-serif; }
-.admin-form label { display: grid; gap: 5px; color: #435361; font-size: 11px; font-weight: 600; }
-.admin-primary-button { min-height: 36px; border: 1px solid #2c6e9e; border-radius: 5px; background: #2c6e9e; padding: 0 12px; color: #fff; font: 600 11px Montserrat, Arial, sans-serif; }
-.admin-primary-button:hover:not(:disabled) { background: #1f3a52; border-color: #1f3a52; }
-.admin-secondary-button { min-height: 36px; border: 1px solid #2c6e9e; border-radius: 5px; background: #fff; padding: 0 12px; color: #2c6e9e; font: 600 11px Montserrat, Arial, sans-serif; }
-.admin-secondary-button:hover:not(:disabled) { background: #f1f4f7; }
-/* Quiet button: text-only, for low-emphasis actions such as Refresh. */
-.admin-quiet-button { min-height: 36px; border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 0 12px; color: #2c6e9e; font: 600 11px Montserrat, Arial, sans-serif; white-space: nowrap; }
-.admin-quiet-button:hover:not(:disabled) { background: #f1f4f7; }
-.admin-quiet-button:disabled { opacity: .6; cursor: not-allowed; }
-/* Right-hand group of a toolbar (Refresh, Export, primary action), aligned with the fields. */
-.admin-toolbar-actions { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-left: auto; margin-top: 19px; }
-.admin-toolbar-actions > button { height: 40px; min-height: 40px; white-space: nowrap; }
-/* Actions column: as narrow as its menu button, right-aligned, and pinned to the right edge while the table scrolls sideways. */
-.admin-col-actions { width: 56px; min-width: 56px; white-space: nowrap; text-align: right; position: sticky; right: 0; z-index: 1; background: #fff; box-shadow: -1px 0 0 #e8ecef; }
-.admin-data-table tbody tr:hover .admin-col-actions { background: #f7f8f9; }
-/* Status sits just left of the pinned Actions column, so it stays in view while a table scrolls sideways. */
-.admin-col-status { position: sticky; right: 56px; z-index: 1; background: #fff; box-shadow: -1px 0 0 #e8ecef; }
-.admin-data-table tbody tr:hover .admin-col-status { background: #f7f8f9; }
-/* Stacked cards for Registrations and Sponsors below 768px. */
-/* No display value here: Tailwind's md:hidden must be able to hide the list on desktop. */
-.admin-card-list { border-top: 1px solid #dde3e8; }
-.admin-item-card { display: grid; min-width: 0; gap: 6px; padding: 12px 0; border-bottom: 1px solid #e8ecef; }
-.admin-item-card-head { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.admin-item-card-title { min-width: 0; color: #1f3a52; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.admin-item-card-meta { margin: 0; color: #5b6670; font-size: 11px; overflow-wrap: anywhere; }
-.admin-item-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: #435361; font-size: 11px; }
-.admin-item-card-foot > :last-child { margin-left: auto; }
-/* Settings: one section rhythm (16px above and below each block, thin divider), one title style. */
-.admin-settings-section { padding: 16px 0; border-bottom: 1px solid #dde3e8; }
-.admin-section-title { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 650; }
-.admin-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 12px 0 0; font-size: 12px; }
-.admin-detail-grid dt { color: #5b6670; font-size: 11px; }
-.admin-detail-grid dd { margin: 2px 0 0; color: #1f3a52; overflow-wrap: anywhere; }
-@media (max-width: 560px) { .admin-detail-grid { grid-template-columns: minmax(0, 1fr); } }
-/* Second line inside a table cell (e.g. email under a name). */
-.admin-cell-sub { display: block; margin-top: 2px; color: #5b6670; font-size: 11px; }
-.admin-modal-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: #10202b4d; }
-.admin-primary-button:focus-visible, .admin-secondary-button:focus-visible, .admin-list-view button:focus-visible, .admin-form button:focus-visible { outline: 2px solid #2c6e9e; outline-offset: 2px; }
-.admin-icon-button:hover { background: #f1f4f7; }
-.admin-icon-button { display: inline-grid; width: 32px; height: 32px; place-items: center; border: 1px solid #cbd4da; border-radius: 5px; background: #fff; color: #2c6e9e; }
-.admin-modal-surface { width: 100%; border: 1px solid #cbd4da; border-radius: 5px; background: #fff; padding: 20px; color: #1f3a52; box-shadow: 0 12px 36px #10202b24; font: 400 12px/1.5 Montserrat, Arial, sans-serif; }
-.admin-detail-cell { min-width: 0; border-bottom: 1px solid #e8ecef; padding: 9px 0; color: #1f3a52; }
-@media (max-width: 760px) { .admin-stat-strip, .admin-registration-strip, .admin-stat-strip-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } .admin-stat:nth-child(odd) { border-left: 0; padding-left: 0; } .admin-category-breakdown .admin-data-table { min-width: 0; } .admin-category-breakdown .admin-data-table td:first-child { white-space: normal; } }
-@media (max-width: 560px) { .admin-view-heading { align-items: stretch; } .admin-view-tools { justify-content: stretch; } .admin-search-box { width: 100%; min-width: 0; } .admin-search-icon { display: none; } .admin-stat { padding: 11px 10px; } .admin-stat:first-child { padding-left: 0; } .admin-stat-value { font-size: 14px; } }
+.admin-currency-total .admin-stat-value span { color: var(--muted-foreground); font-size: 14px; font-weight: 400; }
+.admin-donation-currency-note { margin: 8px 0 0; color: var(--muted-foreground); font-size: 13px; }
 
-.report-filter-panel {
-  border-bottom: 1px solid #dde3e8;
-  padding: 2px 0 20px;
+/*
+ * Buttons. One primary per toolbar and it is always rightmost; everything else
+ * is outlined, and anything low-stakes (Refresh) is quiet. All 40px, all 14px
+ * medium, all on the same radius.
+ */
+.admin-primary-button, .admin-secondary-button, .admin-quiet-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; min-height: 40px; padding: 0 16px; border-radius: calc(var(--radius) - 2px);
+  font: inherit; font-size: 14px; font-weight: 500; white-space: nowrap;
+  transition: background-color 150ms, color 150ms, border-color 150ms;
 }
+.admin-primary-button { border: 1px solid var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.admin-primary-button:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 90%, black); border-color: color-mix(in oklab, var(--primary) 90%, black); }
+.admin-secondary-button { border: 1px solid var(--input); background: var(--background); color: var(--foreground); }
+.admin-secondary-button:hover:not(:disabled) { background: var(--muted); }
+/* Quiet: text only, for a low-emphasis action such as Refresh. */
+.admin-quiet-button { border: 1px solid transparent; background: transparent; color: var(--foreground); }
+.admin-quiet-button:hover:not(:disabled) { background: var(--muted); }
+/* A dangerous action outside a dialog stays outlined and goes red, so it never
+   competes with the primary for the eye. */
+.admin-danger-button { border-color: var(--input); color: var(--destructive); }
+.admin-danger-button:hover:not(:disabled) { background: var(--brick-soft); color: var(--destructive); }
+/* Solid red is only for the confirm inside a dialog, where it is the thing the
+   person came to press. */
+.admin-primary-button.admin-destructive-button { background: var(--destructive); border-color: var(--destructive); color: var(--destructive-foreground); }
+.admin-primary-button.admin-destructive-button:hover:not(:disabled) { background: color-mix(in oklab, var(--destructive) 90%, black); border-color: color-mix(in oklab, var(--destructive) 90%, black); }
+
+/* Right-hand group of a toolbar (Refresh, Export, primary action). */
+.admin-toolbar-actions { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+
+/*
+ * Actions column: as narrow as its menu button and pinned to the right edge,
+ * so the ⋯ stays reachable on the rare table still wide enough to scroll.
+ * Status sits just left of it for the same reason.
+ */
+.admin-col-actions { width: 56px; min-width: 56px; white-space: nowrap; text-align: right; position: sticky; right: 0; z-index: 1; background: var(--background); }
+.admin-data-table tbody tr:hover .admin-col-actions { background: color-mix(in oklab, var(--muted) 40%, var(--background)); }
+.admin-col-status { white-space: nowrap; }
+
+/* Settings: one section rhythm, one title style. */
+.admin-settings-section { padding: 24px 0; border-bottom: 1px solid var(--border); }
+/* Sections that end in a table, or hold only the pagination under one, are
+   closed by the table itself; a rule of their own stacked a second and a
+   third hairline under the team list. */
+.admin-settings-section:has(.admin-data-table-wrap), .admin-settings-section:has(.admin-pagination) { border-bottom: 0; }
+.admin-settings-section:has(.admin-pagination) { padding-top: 0; }
+.admin-section-title { margin: 0; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 18px; font-weight: 700; }
+.admin-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 32px; margin: 16px 0 0; font-size: 14px; }
+.admin-detail-grid dt { color: var(--muted-foreground); font-size: 13px; }
+.admin-detail-grid dd { margin: 4px 0 0; color: var(--foreground); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .admin-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/*
+ * Forms. Label over control with 6px between them, 16px between fields; the
+ * label is the only thing above the control, so a required marker goes in its
+ * text rather than beside the field.
+ */
+.admin-form { color: var(--foreground); font-size: 14px; line-height: 1.5; }
+.admin-form label { display: grid; gap: 6px; color: var(--foreground); font-size: 14px; font-weight: 500; }
+
+/*
+ * Dialogs. The overlay is the page's own text colour at half strength rather
+ * than a separate near-black, and the surface is the only thing in the admin
+ * besides a menu that is allowed a shadow.
+ */
+.admin-modal-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in oklab, var(--foreground) 50%, transparent); }
+.admin-modal-surface { width: 100%; border: 0; border-radius: calc(var(--radius) + 2px); background: var(--card); padding: 24px; color: var(--foreground); box-shadow: 0 20px 25px -5px color-mix(in oklab, var(--foreground) 15%, transparent), 0 8px 10px -6px color-mix(in oklab, var(--foreground) 15%, transparent); font-size: 14px; line-height: 1.5; }
+.admin-detail-cell { min-width: 0; border-bottom: 1px solid var(--border); padding: 12px 0; color: var(--foreground); }
+
+/* An icon-only control inside a form or dialog: ghost, like the row ⋯ trigger. */
+.admin-icon-button { display: inline-grid; width: 32px; height: 32px; place-items: center; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted-foreground); }
+.admin-icon-button:hover { background: var(--muted); color: var(--foreground); }
+
+/* Tabs above a list ("All", "Confirmed", "Pending"). */
+.admin-tab { padding: 0 2px 10px; border-bottom: 2px solid transparent; color: var(--muted-foreground); font-size: 14px; font-weight: 500; background: transparent; }
+.admin-tab:hover { color: var(--foreground); }
+.admin-tab[aria-pressed="true"] { border-bottom-color: var(--primary); color: var(--foreground); font-weight: 600; }
+
+/* Segmented control: one bordered box, the chosen option filled. */
+.admin-segmented { justify-self: start; display: inline-flex; height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); overflow: hidden; background: var(--card); }
+.admin-segmented button { padding: 0 16px; border: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.admin-segmented button + button { border-left: 1px solid var(--input); }
+.admin-segmented button:hover:not([aria-pressed="true"]) { background: var(--muted); }
+.admin-segmented button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+.admin-segmented button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+@media (max-width: 760px) {
+  .admin-stat-strip, .admin-registration-strip, .admin-stat-strip-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-stat:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .admin-category-breakdown .admin-data-table td:first-child { white-space: normal; }
+}
+
+@media (max-width: 560px) {
+  /*
+   * A phone gives every filter its own row, so they may as well share one
+   * width: ragged left-aligned controls of three different widths read as a
+   * mistake. The buttons share a row and only wrap when they genuinely do
+   * not fit — two of them sit side by side, and Sponsors' third drops to a
+   * row below instead of pushing the whole toolbar past the screen.
+   */
+  .admin-view-heading { align-items: stretch; }
+  .admin-view-tools { flex-direction: column; align-items: stretch; justify-content: stretch; }
+  .admin-search-box { width: 100%; max-width: none; min-width: 0; }
+  .admin-view-tools .admin-field, .admin-view-tools .admin-filter-select, .admin-view-tools select { width: 100%; }
+  /* The toolbar is a column here, where a flex-basis would set the search
+     box's HEIGHT — 280px of empty space above it. */
+  .admin-search-wrap { flex: 0 0 auto; max-width: none; }
+  .admin-toolbar-actions { margin-left: 0; width: 100%; flex-wrap: wrap; }
+  .admin-toolbar-actions > button { flex: 1 1 auto; min-width: max-content; }
+  .admin-stat { padding: 12px 12px 12px 0; }
+  .admin-stat:first-child { padding-left: 0; }
+  .admin-stat-value { font-size: 16px; }
+  /*
+   * A 390px phone has 263px of table once the rail, the page padding and the
+   * scrollbar are paid for, and the three surviving columns have to fit it
+   * exactly or the table scrolls sideways again. So: 8px of cell padding and
+   * none on the outer edges, a menu column only as wide as its 32px button,
+   * and a name capped at 115px.
+   *
+   * A truncating cell is `nowrap`, which makes its max-width its min-width as
+   * well — the cap is what the column actually takes. The full value stays in
+   * the row's title attribute and in its detail view.
+   */
+  .admin-data-table th, .admin-data-table td { padding-left: 8px; padding-right: 8px; }
+  .admin-data-table th:first-child, .admin-data-table td:first-child { padding-left: 0; }
+  .admin-data-table th:last-child, .admin-data-table td:last-child { padding-right: 0; }
+  .admin-col-actions { width: 40px; min-width: 40px; }
+  /*
+   * Phones are not one width, so the cap is measured rather than guessed:
+   * whatever the viewport has left once the rail, the page padding, the
+   * scrollbar, a status pill and the menu are paid for. 115px on a 390px
+   * phone, 85px on a 360px one, 45px on a 320px one. The floor is low on
+   * purpose: a few initials still identify a row next to its status, and a
+   * name that scrolls sideways identifies nothing at all.
+   */
+  .admin-cell-truncate { max-width: clamp(48px, calc(100vw - 275px), 115px); }
+}
+
+
+/*
+ * Reports, on the same tokens and the same scale as the rest of the admin:
+ * 14px body, 13px captions, 40px controls, a hairline of var(--border), and
+ * no colour that is not a variable. Nothing here is a new idea — it is the
+ * .admin-* language above applied to the one view that had its own.
+ */
+
+/* The filter bar sits above a hairline, like a page header's rule. */
+.report-filter-panel { border-bottom: 1px solid var(--border); padding: 0 0 24px; }
 
 .report-heading { margin-bottom: 16px; }
-.report-heading h2 { margin: 0; color: #1f3a52; font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
-.report-heading p { margin: 3px 0 0; color: #5b6670; font-size: 11px; }
+.report-heading h2 { margin: 0; color: var(--foreground); font-family: var(--font-admin-heading); font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.report-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 14px; }
 
+/*
+ * Five controls, each wide enough for what it holds: the range, two dates,
+ * a currency, and the export. They keep their labels — unlike the list
+ * toolbars, a bare date field does not say what it is.
+ */
 .report-filter-grid {
   display: grid;
-  grid-template-columns: minmax(125px, 1fr) minmax(112px, .78fr) minmax(112px, .78fr) minmax(220px, 1.6fr) auto;
+  grid-template-columns: minmax(150px, 1fr) minmax(140px, .8fr) minmax(140px, .8fr) minmax(220px, 1.4fr) auto;
   align-items: start;
-  gap: 10px;
+  gap: 12px;
 }
 
-.report-filter-field {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 5px;
-  color: #435361;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-.report-filter-label { display: block; min-height: 15px; color: #435361; font-size: 11px; font-weight: 600; line-height: 15px; }
+.report-filter-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; color: var(--foreground); font-size: 14px; }
+.report-filter-label { display: block; color: var(--muted-foreground); font-size: 13px; font-weight: 500; line-height: 20px; }
 
 .report-filter-field select,
 .report-date-input,
 .report-currency-select select {
   width: 100%;
-  height: 36px;
-  border: 1px solid #cbd4da;
-  border-radius: 5px;
-  background: #fff;
-  color: #1f3a52;
-  font: 400 12px Montserrat, Arial, sans-serif;
+  height: 40px;
+  border: 1px solid var(--input);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 16px;
 }
-
+.report-date-text { font-size: 16px; }
+@media (min-width: 768px) {
+  .report-filter-field select,
+  .report-date-input,
+  .report-currency-select select,
+  .report-date-text { font-size: 14px; }
+}
 .report-filter-field select,
-.report-currency-select select { padding: 0 10px; }
-.report-filter-field select:focus,
+.report-currency-select select { padding: 0 12px; }
+.report-filter-field select:focus-visible,
 .report-date-input:focus-within,
-.report-currency-select select:focus,
+.report-currency-select select:focus-visible,
 .report-calendar-button:focus-visible {
-  border-color: #2c6e9e;
-  outline: 2px solid #2c6e9e;
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
 .report-date-input { display: flex; align-items: stretch; overflow: hidden; }
-.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 9px; color: #1f3a52; font: 400 12px Montserrat, Arial, sans-serif; }
-.report-date-text:focus { outline: 0; }
-.report-calendar-button { display: grid; width: 36px; flex: 0 0 36px; place-items: center; border: 0; border-left: 1px solid #dde3e8; background: #fff; color: #2c6e9e; }
-.report-calendar-button:hover { background: #f1f4f7; }
-.report-field-error { margin: 0; color: #a33c35; font-size: 10px; font-weight: 500; }
-.report-calendar-popup { border: 1px solid #cbd4da; border-radius: 5px; box-shadow: 0 8px 24px #10202b1a; }
-.report-calendar-popup [data-selected-single="true"] { background: #2c6e9e; }
+.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 12px; color: var(--foreground); font: inherit; }
+.report-date-text:focus, .report-date-text:focus-visible { outline: 0; }
+.report-calendar-button { display: grid; width: 40px; flex: 0 0 40px; place-items: center; border: 0; border-left: 1px solid var(--input); background: transparent; color: var(--muted-foreground); }
+.report-calendar-button:hover { background: var(--muted); color: var(--foreground); }
+.report-field-error { margin: 0; color: var(--destructive); font-size: 13px; font-weight: 500; }
+.report-calendar-popup { border: 0; border-radius: calc(var(--radius) + 2px); background: var(--popover); box-shadow: 0 10px 15px -3px color-mix(in oklab, var(--foreground) 12%, transparent), 0 4px 6px -4px color-mix(in oklab, var(--foreground) 12%, transparent); }
+.report-calendar-popup [data-selected-single="true"] { background: var(--primary); color: var(--primary-foreground); }
 
-.report-filter-actions { display: flex; min-height: 36px; align-items: end; gap: 8px; margin-top: 19px; }
-.report-filter-actions > button { height: 36px; min-height: 36px; }
+/* The export button lines up with the controls, not with their labels. */
+.report-filter-actions { display: flex; min-height: 40px; align-items: end; gap: 8px; margin-top: 26px; }
+.report-filter-actions > button { height: 40px; min-height: 40px; }
 
-.report-plain-message { padding: 15px 0; color: #5b6670; }
-.report-error-note { border: 1px solid #d6b3ad; border-left: 3px solid #a33c35; padding: 12px 14px; color: #743c37; }
+.report-plain-message { padding: 48px 0; color: var(--muted-foreground); text-align: center; }
+.report-error-note { border-radius: var(--radius); background: var(--brick-soft); padding: 12px 16px; color: var(--destructive); font-size: 14px; }
 .report-error-note p { margin: 0; }
 .report-error-note p + p { margin-top: 4px; }
 
-.report-answer { padding: 0 0 16px; border-bottom: 1px solid #dde3e8; }
-.report-answer > p:not(.report-date-basis) { margin: 0; color: #1f3a52; font-size: clamp(26px, 2.1vw, 28px); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.025em; line-height: 1.3; }
-.report-date-basis { margin: 6px 0 0; color: #5b6670; font-size: 11px; }
+/* The headline figure: the one number the page exists to give. */
+.report-answer { padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+.report-answer > p:not(.report-date-basis) { margin: 0; color: var(--foreground); font-size: clamp(24px, 2vw, 30px); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.25; }
+.report-date-basis { margin: 8px 0 0; color: var(--muted-foreground); font-size: 14px; }
 
-.report-summary-list { display: grid; gap: 17px; }
-.report-currency-summary { padding: 0 0 15px; border-bottom: 1px solid #dde3e8; }
-.report-currency-summary h3 { margin: 0 0 11px; color: #1f3a52; font-size: 12px; font-weight: 650; }
+.report-summary-list { display: grid; gap: 24px; }
+.report-currency-summary { padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+.report-currency-summary h3 { margin: 0 0 12px; color: var(--foreground); font-size: 15px; font-weight: 600; }
+
+/* A KPI row reads as one strip divided by hairlines, like the stat strips. */
 .report-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.report-kpi { min-width: 0; padding: 0 14px; border-left: 1px solid #dde3e8; }
+.report-kpi { min-width: 0; padding: 0 16px; border-left: 1px solid var(--border); }
 .report-kpi:first-child { padding-left: 0; border-left: 0; }
-.report-kpi p { margin: 0 0 4px; color: #5b6670; font-size: 10px; }
-.report-kpi strong { display: block; color: #1f3a52; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.report-kpi p { margin: 0 0 4px; color: var(--muted-foreground); font-size: 13px; }
+.report-kpi strong { display: block; color: var(--foreground); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
-.report-section { min-width: 0; padding-top: 2px; }
+.report-section { min-width: 0; }
 .report-section > h3,
-.report-section-heading h3 { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 650; }
-.report-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
-.report-section-heading p { margin: 3px 0 0; color: #5b6670; font-size: 10px; }
-.report-currency-select { display: flex; align-items: center; gap: 8px; color: #5b6670; font-size: 11px; font-weight: 600; }
-.report-currency-select select { width: auto; min-width: 86px; height: 36px; }
-.report-chart { width: 100%; height: 265px; margin: 0 0 8px; }
-.report-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: auto; }
-.report-table { width: 100%; border-collapse: collapse; color: #344653; font-size: 11px; }
-.report-table thead { position: sticky; top: 0; z-index: 1; background: #fff; }
-.report-table th { border-bottom: 1px solid #cbd4da; padding: 8px 10px; color: #435361; font-size: 10px; font-weight: 650; text-align: left; white-space: nowrap; }
-.report-table td { border-bottom: 1px solid #e8ecef; padding: 8px 10px; vertical-align: top; }
-.report-table tbody tr:hover { background: #f7f8f9; }
-.report-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.report-recent-table { min-width: 760px; }
-.report-status { font-weight: 600; text-transform: capitalize; }
-.report-status-verified, .report-status-confirmed { color: #287047; }
-.report-status-pending, .report-status-pledged { color: #946419; }
-.report-status-failed, .report-status-rejected { color: #a33c35; }
+.report-section-heading h3 { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.report-section-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; }
+.report-currency-select { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+.report-currency-select select { width: auto; min-width: 96px; height: 40px; }
+.report-chart { width: 100%; height: 280px; margin: 0 0 8px; }
 
-.report-warning-note { border: 1px solid #d9d0b9; border-left: 3px solid #dba942; padding: 12px 14px; color: #514a3c; }
-.report-warning-note h3 { margin: 0; color: #514a3c; font-size: 12px; font-weight: 650; }
-.report-warning-note p { margin: 4px 0 0; font-size: 11px; }
-.report-warning-note ul { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 18px; font-size: 11px; }
+/* Report tables are the admin table, at the admin's scale. */
+.report-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; color: var(--foreground); font-size: 14px; }
+.report-table thead { position: sticky; top: 0; z-index: 1; background: var(--background); }
+.report-table th { height: 40px; border-bottom: 1px solid var(--border); padding: 0 16px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
+.report-table td { border-bottom: 1px solid var(--border); padding: 12px 16px; vertical-align: middle; }
+.report-table th:first-child, .report-table td:first-child { padding-left: 0; }
+.report-table th:last-child, .report-table td:last-child { padding-right: 0; }
+.report-table tbody tr:hover { background: color-mix(in oklab, var(--muted) 40%, transparent); }
+.report-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-recent-table { min-width: 720px; }
+
+/*
+ * A status in a report is the same pill as a status in a list: one vocabulary
+ * for the whole admin, not a coloured word here and a badge there.
+ */
+.report-status { display: inline-block; border-radius: calc(var(--radius) - 4px); padding: 2px 8px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.report-status::first-letter { text-transform: uppercase; }
+.report-status-verified, .report-status-confirmed { background: var(--leaf-soft); color: var(--foreground); }
+.report-status-pending, .report-status-pledged { background: var(--marigold); color: var(--foreground); }
+.report-status-failed, .report-status-rejected { background: var(--brick-soft); color: var(--destructive); }
+
+.report-warning-note { border-radius: var(--radius); background: var(--marigold); padding: 12px 16px; color: var(--foreground); }
+.report-warning-note h3 { margin: 0; color: var(--foreground); font-size: 14px; font-weight: 600; }
+.report-warning-note p { margin: 4px 0 0; font-size: 14px; }
+.report-warning-note ul { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
 
 .report-chart-block { display: grid; gap: 8px; }
-.report-chart-total { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 600; }
-.report-page-content { display: grid; gap: 18px; }
-.report-received-stats { display: flex; flex-wrap: wrap; border-bottom: 1px solid #dde3e8; padding: 0 0 14px; }
-.report-received-stat { display: flex; min-width: 190px; flex-direction: column; gap: 2px; padding: 0 18px; border-left: 1px solid #dde3e8; color: #5b6670; font-size: 11px; }
+.report-chart-total { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-page-content { display: grid; gap: 24px; }
+
+.report-received-stats { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding: 0 0 20px; }
+.report-received-stat { display: flex; min-width: 190px; flex-direction: column; gap: 2px; padding: 0 20px; border-left: 1px solid var(--border); color: var(--muted-foreground); font-size: 13px; }
 .report-received-stat:first-child { padding-left: 0; border-left: 0; }
-.report-received-stat strong { color: #1f3a52; font-size: 12px; font-weight: 650; }
-.report-received-stat span:last-child { color: #1f3a52; font-weight: 550; }
-.report-answer > p.report-count, .report-answer > p.report-warning-inline { margin: 0; color: #1f3a52; font-size: 13px; font-weight: 500; letter-spacing: 0; line-height: 1.4; }
-.report-answer > p.report-warning-inline { margin-top: 6px; color: #5b6670; }
-.report-facts { margin: 0; border-top: 1px solid #dde3e8; }
-.report-fact { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid #e8ecef; font-size: 12px; }
-.report-fact dt { color: #5b6670; }
-.report-fact dd { margin: 0; color: #1f3a52; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.report-received-stat strong { color: var(--foreground); font-size: 15px; font-weight: 600; }
+.report-received-stat span:last-child { color: var(--foreground); font-weight: 500; }
+
+.report-answer > p.report-count, .report-answer > p.report-warning-inline { margin: 0; color: var(--foreground); font-size: 15px; font-weight: 500; letter-spacing: 0; line-height: 1.5; }
+.report-answer > p.report-warning-inline { margin-top: 8px; color: var(--muted-foreground); }
+
+.report-facts { margin: 0; border-top: 1px solid var(--border); }
+.report-fact { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.report-fact dt { color: var(--muted-foreground); }
+.report-fact dd { margin: 0; color: var(--foreground); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+
 .report-summary-table { width: auto; min-width: 420px; }
-.report-warning-inline { margin-top: 7px; color: #755b22; font-size: 11px; }
-.report-warning-inline button { border: 0; background: transparent; padding: 0 2px; color: #2c6e9e; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.report-warning-inline ul { margin: 6px 0 0; padding-left: 18px; color: #5b6670; }
+.report-warning-inline { margin-top: 8px; color: var(--muted-foreground); font-size: 14px; }
+.report-warning-inline button { border: 0; background: transparent; padding: 0 2px; color: var(--primary); font: inherit; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+.report-warning-inline ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted-foreground); }
 .report-table th button { border: 0; background: transparent; padding: 0; color: inherit; font: inherit; text-align: inherit; }
-.report-table th button:focus-visible, .report-warning-inline button:focus-visible { outline: 2px solid #2c6e9e; outline-offset: 3px; }
+.report-table th button:focus-visible, .report-warning-inline button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 
 @media (max-width: 1150px) {
   .report-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .report-filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
-  .report-filter-actions { margin-top: 0; }
+  .report-filter-actions { grid-column: 1 / -1; justify-content: flex-end; margin-top: 0; }
 }
 
 @media (max-width: 560px) {
-  .admin-report-view { gap: 18px; }
-  .report-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .admin-report-view { gap: 20px; }
+  .report-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .report-filter-actions { grid-column: auto; justify-content: stretch; }
   .report-filter-actions button { flex: 1 1 0; }
-  .report-heading h2 { font-size: 17px; }
-  .report-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
-  .report-kpi:nth-child(3) { padding-left: 0; border-left: 0; }
+  .report-heading h2 { font-size: 18px; }
+  .report-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; }
+  .report-kpi { padding: 0 12px; }
+  .report-kpi:nth-child(odd) { padding-left: 0; border-left: 0; }
   .report-section-heading { align-items: start; }
-  .report-chart { height: 230px; }
+  .report-chart { height: 240px; }
   .report-date-basis { max-width: 100%; }
-  .report-received-stats { gap: 10px 0; }
-  .report-received-stat { min-width: 0; width: 50%; padding: 0 10px; }
+  .report-received-stats { gap: 16px 0; }
+  .report-received-stat { min-width: 0; width: 50%; padding: 0 12px; }
   .report-received-stat:nth-child(odd) { padding-left: 0; border-left: 0; }
+  /* Same budget as the list tables: 8px of padding, nothing on the edges. */
+  .report-table th, .report-table td { padding-left: 8px; padding-right: 8px; }
+  .report-table th:first-child, .report-table td:first-child { padding-left: 0; }
+  .report-table th:last-child, .report-table td:last-child { padding-right: 0; }
 }
