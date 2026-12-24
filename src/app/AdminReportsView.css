@@ -102,7 +102,19 @@
 .admin-report-view input:not([type="checkbox"]), .admin-report-view select, .admin-report-view textarea,
 .admin-form input:not([type="checkbox"]), .admin-form select, .admin-form textarea {
   height: 40px; min-height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card);
-  padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px;
+  padding: 0 12px; color: var(--foreground); font: inherit; font-size: 16px;
+}
+/*
+ * Fields are 16px on a phone and 14px from Tailwind's md up - the shared
+ * ui/Input's `text-base md:text-sm`, in CSS. The design system asks for 14px,
+ * but iOS Safari zooms the whole page when a field under 16px takes focus, and
+ * it does not zoom back out. The md breakpoint is past every iPhone in
+ * portrait, so the design system's size is what any desktop sees.
+ */
+@media (min-width: 768px) {
+  .admin-list-view input:not([type="checkbox"]), .admin-list-view select, .admin-list-view textarea,
+  .admin-report-view input:not([type="checkbox"]), .admin-report-view select, .admin-report-view textarea,
+  .admin-form input:not([type="checkbox"]), .admin-form select, .admin-form textarea { font-size: 14px; }
 }
 .admin-list-view textarea, .admin-report-view textarea, .admin-form textarea { height: auto; padding: 8px 12px; line-height: 1.5; }
 .admin-list-view input::placeholder, .admin-report-view input::placeholder, .admin-form input::placeholder,
@@ -391,7 +403,14 @@
   background: var(--card);
   color: var(--foreground);
   font: inherit;
-  font-size: 14px;
+  font-size: 16px;
+}
+.report-date-text { font-size: 16px; }
+@media (min-width: 768px) {
+  .report-filter-field select,
+  .report-date-input,
+  .report-currency-select select,
+  .report-date-text { font-size: 14px; }
 }
 .report-filter-field select,
 .report-currency-select select { padding: 0 12px; }
@@ -405,7 +424,7 @@
 }
 
 .report-date-input { display: flex; align-items: stretch; overflow: hidden; }
-.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px; }
+.report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 12px; color: var(--foreground); font: inherit; }
 .report-date-text:focus, .report-date-text:focus-visible { outline: 0; }
 .report-calendar-button { display: grid; width: 40px; flex: 0 0 40px; place-items: center; border: 0; border-left: 1px solid var(--input); background: transparent; color: var(--muted-foreground); }
 .report-calendar-button:hover { background: var(--muted); color: var(--foreground); }

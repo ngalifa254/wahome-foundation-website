@@ -47,16 +47,20 @@ function signInErrorMessage(code: string): string {
 }
 
 /**
- * The design system's field: h-10 rounded-md border-input bg-card px-3 text-sm,
- * plus a 2px focus halo hugging the border. The shared
- * ui/Input is h-9 with a 3px half-opacity one, because it also dresses the
- * public site and must keep doing so - cn() runs twMerge, so naming the same
- * utilities here replaces them for this screen alone. bg-card and
- * bg-input-background are both #ffffff under the admin tokens; bg-card is
- * named because that is what the design system calls for.
+ * The design system's field: h-10 rounded-md border-input bg-card px-3,
+ * plus a 2px focus halo hugging the border. The shared ui/Input is h-9 with
+ * a 3px half-opacity one, because it also dresses the public site and must
+ * keep doing so - cn() runs twMerge, so naming the same utilities here
+ * replaces them for this screen alone. bg-card and bg-input-background are
+ * both #ffffff under the admin tokens; bg-card is named because that is what
+ * the design system calls for.
+ *
+ * text-base md:text-sm, not the design system's flat text-sm: iOS Safari
+ * zooms the whole page when a field under 16px takes focus, and does not zoom
+ * back out. Every desktop is past md, so it still reads 14px there.
  */
 const ADMIN_FIELD_CLASS =
-  "h-10 bg-card text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
+  "h-10 bg-card text-base md:text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
 
 function errorCodeOf(err: unknown): string {
   return typeof err === "object" && err !== null && "code" in err
