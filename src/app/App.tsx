@@ -51,7 +51,8 @@ import AdminLoginForm from "./components/AdminLoginForm";
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
 import TurnstileField from "./components/TurnstileField";
 import { MPESA_PAYBILL } from "@/lib/mpesa";
-import { onAuthStateChanged, auth, signOutAdmin } from "../lib/adminAuth";
+import type { User } from "firebase/auth";
+import { onAuthStateChanged, auth, signOutAdmin, verifyAdminRole } from "../lib/adminAuth";
 import { functions } from "../lib/firebase";
 // Utility function to shuffle array
 const shuffleArray = <T,>(array: T[]): T[] => {
@@ -2596,7 +2597,18 @@ export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(
     () => isAdminPathname(window.location.pathname)
   );
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  // Signed in is not the same as allowed in. "checking" covers the gap between
+  // Firebase handing us a user and admins/{uid} saying whether that user is an
+  // administrator; without it the dashboard renders the moment sign-in resolves
+  // and has to be yanked away again. It is the starting state whenever there is
+  // an auth client to hear from, so a returning admin does not see the sign-in
+  // screen flash past on every reload.
+  const [adminAccess, setAdminAccess] = useState<"checking" | "signed-out" | "admin">(
+    () => (auth ? "checking" : "signed-out")
+  );
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(() => !auth);
   const [page, setPage] = useState<Page>(() => pageFromPathname(window.location.pathname));
   const [isDonateOpen, setIsDonateOpen] = useState<boolean>(false);
   const [donateAmount, setDonateAmount] = useState<number | undefined>(undefined);
@@ -2610,8 +2622,13 @@ export default function App() {
     };
 
     window.addEventListener("popstate", syncRoute);
+    // This only records who Firebase says is signed in. Whether that person
+    // may use the dashboard is decided by the effect below, which runs on
+    // admin routes alone - the public site must not read Firestore, and must
+    // never sign anybody out, just because a session happens to exist.
     const unsubscribe = auth ? onAuthStateChanged(auth, (user) => {
-      setIsAuthenticated(!!user);
+      setAuthUser(user);
+      setAuthReady(true);
     }) : undefined;
 
     return () => {
@@ -2619,6 +2636,42 @@ export default function App() {
       unsubscribe?.();
     };
   }, []);
+
+  // The admin gate. Being signed in is not enough: admins/{uid} has to say so.
+  // It runs on admin routes only, and re-runs whenever the signed-in user
+  // changes - which covers a fresh sign-in and a session restored on load
+  // alike, with no race against the sign-in form, which has already handed off
+  // by the time Firebase reports the new user.
+  useEffect(() => {
+    if (!isAdminRoute || !authReady) return;
+    if (!authUser) {
+      setAdminAccess("signed-out");
+      return;
+    }
+    let cancelled = false;
+    setAdminAccess("checking");
+    void verifyAdminRole(authUser).then(async (result) => {
+      if (cancelled) return;
+      if (result.status === "admin") {
+        setAccessError(null);
+        setAdminAccess("admin");
+        return;
+      }
+      setAccessError(
+        result.status === "not-admin"
+          ? "This account doesn't have admin access."
+          : "Your admin access could not be confirmed. Check your connection and try again."
+      );
+      // Left open, the session would just fail the gate again on every reload.
+      try {
+        await signOutAdmin();
+      } catch (error) {
+        console.error("Could not sign out after a failed admin check:", error);
+        if (!cancelled) setAdminAccess("signed-out");
+      }
+    });
+    return () => { cancelled = true; };
+  }, [isAdminRoute, authReady, authUser]);
 
   // A link opened in a new tab arrives with its fragment already in the URL, but the
   // section it names does not exist until React has rendered, so the browser's own
@@ -2661,8 +2714,15 @@ export default function App() {
 
   // 1. ADMIN AUTHENTICATION GUARD
   if (isAdminRoute) {
-    if (!isAuthenticated) {
-      return <AdminLoginForm onSuccess={() => setIsAuthenticated(true)} />;
+    if (adminAccess === "checking") {
+      return (
+        <main className="grid min-h-screen place-items-center p-8">
+          <p role="status" className="text-sm text-muted-foreground">Checking your admin access…</p>
+        </main>
+      );
+    }
+    if (adminAccess === "signed-out") {
+      return <AdminLoginForm accessError={accessError} onAttempt={() => setAccessError(null)} />;
     }
     return <EventRegistrationsDashboard onSignOut={signOutAdmin} />;
   }

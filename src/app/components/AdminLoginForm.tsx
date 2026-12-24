@@ -9,7 +9,47 @@ import PasswordInput from "./PasswordInput";
 import mainLogo from "../../imports/mainlogo.png";
 
 interface AdminLoginFormProps {
-  onSuccess: () => void;
+  /**
+   * Set by the gate in App when a sign-in succeeded but the account turned out
+   * not to be an administrator. The gate owns it because the gate is what
+   * discovered it, after this form had already handed off.
+   */
+  accessError?: string | null;
+  /** Clears accessError: the previous attempt is no longer what happened. */
+  onAttempt?: () => void;
+}
+
+/**
+ * Sign-in failures, told apart. This used to answer every one of them with
+ * "Invalid admin credentials or unauthorized account", which made a dead
+ * emulator, a missing config and a typo in the password indistinguishable.
+ *
+ * Wrong address and wrong password still share one message, deliberately, so
+ * the form cannot be used to find out which addresses have accounts.
+ */
+function signInErrorMessage(code: string): string {
+  switch (code) {
+    case "auth/network-request-failed":
+      return "Could not reach the sign-in service. Check your connection and try again.";
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+    case "auth/invalid-email":
+      return "Wrong email or password.";
+    case "auth/user-disabled":
+      return "This account is disabled.";
+    case "auth/too-many-requests":
+      return "Too many failed attempts. Wait a few minutes and try again.";
+    default:
+      return "Could not sign you in. Please try again.";
+  }
+}
+
+function errorCodeOf(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err
+    ? String((err as { code: unknown }).code)
+    : "";
 }
 
 /**
@@ -21,7 +61,7 @@ interface AdminLoginFormProps {
  * first admin screen anyone sees, and it should already be on the admin's
  * tokens rather than inheriting the public site's.
  */
-export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
+export default function AdminLoginForm({ accessError = null, onAttempt }: AdminLoginFormProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +91,7 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
       await sendPasswordResetEmail(auth, email.trim());
       setResetMessage(`If an admin account uses ${email.trim()}, a password reset link is on its way. Check your inbox and spam folder. The link expires in 1 hour.`);
     } catch (err: unknown) {
-      const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+      const code = errorCodeOf(err);
       if (code === "auth/user-not-found") {
         // Same message as success, so the form never reveals which emails have accounts.
         setResetMessage(`If an admin account uses ${email.trim()}, a password reset link is on its way. Check your inbox and spam folder. The link expires in 1 hour.`);
@@ -75,14 +115,16 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
     }
     setLoading(true);
     setError(null);
+    onAttempt?.();
 
     try {
+      // No onSuccess: the gate in App is listening for the auth state change
+      // and decides what happens next, once it has checked admins/{uid}.
       await signInWithEmailAndPassword(auth, email, password);
-      onSuccess();
-    } catch {
-      // One message for every failure: the form never says whether it was the
-      // address or the password that was wrong.
-      setError("Invalid admin credentials or unauthorized account.");
+    } catch (err: unknown) {
+      const code = errorCodeOf(err);
+      console.error("Admin sign-in failed:", code || err);
+      setError(signInErrorMessage(code));
     } finally {
       setLoading(false);
     }
@@ -149,7 +191,7 @@ export default function AdminLoginForm({ onSuccess }: AdminLoginFormProps) {
             </div>}
 
             {resetMessage && <p role="status" className="rounded-md bg-[var(--leaf-soft)] px-4 py-2.5 text-sm">{resetMessage}</p>}
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {(error || accessError) && <p role="alert" className="text-sm text-destructive">{error || accessError}</p>}
 
             <Button type="submit" className="w-full" disabled={loading || !auth}>
               {mode === "reset"
