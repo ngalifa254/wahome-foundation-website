@@ -46,6 +46,18 @@ function signInErrorMessage(code: string): string {
   }
 }
 
+/**
+ * The design system's field: h-10 rounded-md border-input bg-card px-3 text-sm,
+ * plus a 2px focus halo hugging the border. The shared
+ * ui/Input is h-9 with a 3px half-opacity one, because it also dresses the
+ * public site and must keep doing so - cn() runs twMerge, so naming the same
+ * utilities here replaces them for this screen alone. bg-card and
+ * bg-input-background are both #ffffff under the admin tokens; bg-card is
+ * named because that is what the design system calls for.
+ */
+const ADMIN_FIELD_CLASS =
+  "h-10 bg-card text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
+
 function errorCodeOf(err: unknown): string {
   return typeof err === "object" && err !== null && "code" in err
     ? String((err as { code: unknown }).code)
@@ -164,6 +176,7 @@ export default function AdminLoginForm({ accessError = null, onAttempt }: AdminL
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                className={ADMIN_FIELD_CLASS}
               />
             </div>
 
@@ -186,21 +199,21 @@ export default function AdminLoginForm({ accessError = null, onAttempt }: AdminL
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 wrapperClassName="block"
-                className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
+                className={`h-10 w-full min-w-0 rounded-md border border-input px-3 py-1 outline-none transition-[color,box-shadow] ${ADMIN_FIELD_CLASS}`}
               />
             </div>}
 
             {resetMessage && <p role="status" className="rounded-md bg-[var(--leaf-soft)] px-4 py-2.5 text-sm">{resetMessage}</p>}
             {(error || accessError) && <p role="alert" className="text-sm text-destructive">{error || accessError}</p>}
 
-            <Button type="submit" className="w-full" disabled={loading || !auth}>
+            <Button type="submit" className="h-10 w-full" disabled={loading || !auth}>
               {mode === "reset"
                 ? (loading ? "Sending…" : "Send link")
                 : (loading ? "Signing in…" : "Sign in")}
             </Button>
 
             {mode === "reset" && (
-              <Button type="button" variant="ghost" className="w-full" onClick={() => switchMode("signin")}>
+              <Button type="button" variant="ghost" className="h-10 w-full" onClick={() => switchMode("signin")}>
                 Back to sign in
               </Button>
             )}
