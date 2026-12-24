@@ -56,40 +56,64 @@
 .admin-field-label { color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
 .admin-view-tools .admin-field-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Search: a single 36px box, 384px at most, with the magnifier inside it. */
 /*
- * The search box is the toolbar's one flexible control: it takes the room the
- * filters leave, up to Student Center's 384px. Its wrapper needs the basis,
- * not the form — a flex item shrinks to its content first, which is what used
- * to hold the box at 225px and clip its placeholder mid-word.
+ * Search, exactly as Student Center builds it: `relative w-full max-w-sm`
+ * holding one Input with `pl-9`, and a magnifier absolutely placed at
+ * `left-3 top-1/2 -translate-y-1/2`. The box is the input — the wrapper paints
+ * nothing. This used to be a bordered <form> wrapping a bordered <input>,
+ * because `.admin-list-view input:not([type=checkbox])` (0,2,1) outranks
+ * `.admin-search-box > input` (0,1,1) and re-applied the field border inside
+ * the form, drawing a second box 1px in from the first.
+ *
+ * It takes the room the filters leave, up to Student Center's 384px. The
+ * wrapper needs the flex basis, not the form — a flex item shrinks to its
+ * content first, which is what used to hold the box at 225px and clip its
+ * placeholder mid-word.
  */
-.admin-view-tools .admin-search-wrap { flex: 1 1 280px; max-width: 384px; }
-.admin-search-box { position: relative; display: flex; align-items: center; box-sizing: border-box; width: min(100%, 384px); min-width: min(240px, 100%); height: 36px; margin: 0; padding: 0 4px 0 12px; gap: 8px; border: 1px solid var(--input); border-radius: var(--radius); background: var(--background); color: var(--muted-foreground); }
-.admin-search-box:focus-within { border-color: var(--ring); box-shadow: 0 0 0 2px var(--ring); }
-.admin-search-box > input { flex: 1 1 auto; width: 100%; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; padding: 0; color: var(--foreground); font: inherit; font-size: 14px; appearance: none; -webkit-appearance: none; }
-.admin-search-box > input:focus, .admin-search-box > input:focus-visible { outline: 0; box-shadow: none; }
-.admin-search-box > input::placeholder { color: var(--muted-foreground); }
-.admin-search-box > input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-.admin-search-icon { flex: 0 0 auto; color: var(--muted-foreground); }
-.admin-search-clear { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-right: 4px; border: 0; border-radius: calc(var(--radius) - 2px); background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.admin-search-wrap { flex: 1 1 280px; max-width: 384px; }
+.admin-search-box { position: relative; display: block; box-sizing: border-box; width: min(100%, 384px); min-width: min(240px, 100%); margin: 0; padding: 0; border: 0; background: none; }
+/*
+ * pl-9: clear of the icon. pr-10 only while the clear button is there.
+ * Spelt out to (0,3,1) so it outranks the shared field rule below, which sets
+ * `padding: 0 12px` as a shorthand at (0,2,1) and later in the file.
+ */
+.admin-search-box > input[type="search"].admin-search-input { width: 100%; padding-left: 36px; }
+.admin-search-box:has(.admin-search-clear) > input[type="search"].admin-search-input { padding-right: 40px; }
+.admin-search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* left-3 top-1/2 -translate-y-1/2, and never in the way of the caret. */
+.admin-search-icon { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; color: var(--muted-foreground); }
+.admin-search-clear { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: calc(var(--radius) - 2px); background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .admin-search-clear:hover { background: var(--muted); color: var(--foreground); }
 
-/* "Show test records" and friends: a 36px control that reads as a field. */
-.admin-toggle { display: inline-flex; height: 36px; align-items: center; gap: 8px; border: 1px solid var(--input); border-radius: var(--radius); background: var(--background); padding: 0 12px; color: var(--foreground); font-size: 14px; white-space: nowrap; }
+/* "Show test records" and friends: a control that reads as a field, so it
+   takes the fields' height and radius. */
+.admin-toggle { display: inline-flex; height: 40px; align-items: center; gap: 8px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card); padding: 0 12px; color: var(--foreground); font-size: 14px; white-space: nowrap; }
 .admin-toggle input { width: 15px; height: 15px; accent-color: var(--primary); }
 
-/* Every field in the admin: 36px, token border, 14px text. */
+/*
+ * Every field in the admin, on Student Center's numbers: `h-10 rounded-md
+ * border-input bg-card px-3 text-sm`. 40px, not the 36px this carried before,
+ * and the radius is the md step (6px) rather than the base one (8px).
+ *
+ * Reports is in the list because its root is .admin-report-view, not
+ * .admin-list-view, and its search field is the same component.
+ */
 .admin-list-view input:not([type="checkbox"]), .admin-list-view select, .admin-list-view textarea,
+.admin-report-view input:not([type="checkbox"]), .admin-report-view select, .admin-report-view textarea,
 .admin-form input:not([type="checkbox"]), .admin-form select, .admin-form textarea {
-  min-height: 36px; border: 1px solid var(--input); border-radius: var(--radius); background: var(--background);
+  height: 40px; min-height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--card);
   padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px;
 }
-.admin-list-view textarea, .admin-form textarea { padding: 8px 12px; line-height: 1.5; }
+.admin-list-view textarea, .admin-report-view textarea, .admin-form textarea { height: auto; padding: 8px 12px; line-height: 1.5; }
+.admin-list-view input::placeholder, .admin-report-view input::placeholder, .admin-form input::placeholder,
+.admin-list-view textarea::placeholder, .admin-form textarea::placeholder { color: var(--muted-foreground); }
+/* ring-2 ring-ring: 2px hugging the border, no gap, the way Student Center draws it. */
 .admin-list-view input:focus-visible, .admin-list-view select:focus-visible, .admin-list-view textarea:focus-visible,
+.admin-report-view input:focus-visible, .admin-report-view select:focus-visible, .admin-report-view textarea:focus-visible,
 .admin-form input:focus-visible, .admin-form select:focus-visible, .admin-form textarea:focus-visible {
-  border-color: var(--ring); outline: 2px solid var(--ring); outline-offset: 2px;
+  border-color: var(--ring); outline: 2px solid var(--ring); outline-offset: 0;
 }
-.admin-field select, .admin-filter-select { height: 36px; min-height: 36px; }
+.admin-field select, .admin-filter-select { height: 40px; min-height: 40px; }
 .admin-toolbar .admin-secondary-button, .admin-toolbar .admin-primary-button { white-space: nowrap; }
 .admin-primary-button:disabled, .admin-secondary-button:disabled, .admin-quiet-button:disabled { opacity: .5; cursor: not-allowed; }
 
@@ -191,12 +215,12 @@
 
 /*
  * Buttons. One primary per toolbar and it is always rightmost; everything else
- * is outlined, and anything low-stakes (Refresh) is quiet. All 36px, all 14px
+ * is outlined, and anything low-stakes (Refresh) is quiet. All 40px, all 14px
  * medium, all on the same radius.
  */
 .admin-primary-button, .admin-secondary-button, .admin-quiet-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 36px; min-height: 36px; padding: 0 16px; border-radius: var(--radius);
+  height: 40px; min-height: 40px; padding: 0 16px; border-radius: calc(var(--radius) - 2px);
   font: inherit; font-size: 14px; font-weight: 500; white-space: nowrap;
   transition: background-color 150ms, color 150ms, border-color 150ms;
 }
@@ -268,7 +292,7 @@
 .admin-tab[aria-pressed="true"] { border-bottom-color: var(--primary); color: var(--foreground); font-weight: 600; }
 
 /* Segmented control: one bordered box, the chosen option filled. */
-.admin-segmented { justify-self: start; display: inline-flex; height: 36px; border: 1px solid var(--input); border-radius: var(--radius); overflow: hidden; background: var(--background); }
+.admin-segmented { justify-self: start; display: inline-flex; height: 40px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); overflow: hidden; background: var(--card); }
 .admin-segmented button { padding: 0 16px; border: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .admin-segmented button + button { border-left: 1px solid var(--input); }
 .admin-segmented button:hover:not([aria-pressed="true"]) { background: var(--muted); }
@@ -295,7 +319,7 @@
   .admin-view-tools .admin-field, .admin-view-tools .admin-filter-select, .admin-view-tools select { width: 100%; }
   /* The toolbar is a column here, where a flex-basis would set the search
      box's HEIGHT — 280px of empty space above it. */
-  .admin-view-tools .admin-search-wrap { flex: 0 0 auto; max-width: none; }
+  .admin-search-wrap { flex: 0 0 auto; max-width: none; }
   .admin-toolbar-actions { margin-left: 0; width: 100%; flex-wrap: wrap; }
   .admin-toolbar-actions > button { flex: 1 1 auto; min-width: max-content; }
   .admin-stat { padding: 12px 12px 12px 0; }
@@ -330,7 +354,7 @@
 
 /*
  * Reports, on the same tokens and the same scale as the rest of the admin:
- * 14px body, 13px captions, 36px controls, a hairline of var(--border), and
+ * 14px body, 13px captions, 40px controls, a hairline of var(--border), and
  * no colour that is not a variable. Nothing here is a new idea — it is the
  * .admin-* language above applied to the one view that had its own.
  */
@@ -361,10 +385,10 @@
 .report-date-input,
 .report-currency-select select {
   width: 100%;
-  height: 36px;
+  height: 40px;
   border: 1px solid var(--input);
-  border-radius: var(--radius);
-  background: var(--background);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--card);
   color: var(--foreground);
   font: inherit;
   font-size: 14px;
@@ -383,15 +407,15 @@
 .report-date-input { display: flex; align-items: stretch; overflow: hidden; }
 .report-date-text { width: 100%; min-width: 0; border: 0; background: transparent; padding: 0 12px; color: var(--foreground); font: inherit; font-size: 14px; }
 .report-date-text:focus, .report-date-text:focus-visible { outline: 0; }
-.report-calendar-button { display: grid; width: 36px; flex: 0 0 36px; place-items: center; border: 0; border-left: 1px solid var(--input); background: transparent; color: var(--muted-foreground); }
+.report-calendar-button { display: grid; width: 40px; flex: 0 0 40px; place-items: center; border: 0; border-left: 1px solid var(--input); background: transparent; color: var(--muted-foreground); }
 .report-calendar-button:hover { background: var(--muted); color: var(--foreground); }
 .report-field-error { margin: 0; color: var(--destructive); font-size: 13px; font-weight: 500; }
 .report-calendar-popup { border: 0; border-radius: calc(var(--radius) + 2px); background: var(--popover); box-shadow: 0 10px 15px -3px color-mix(in oklab, var(--foreground) 12%, transparent), 0 4px 6px -4px color-mix(in oklab, var(--foreground) 12%, transparent); }
 .report-calendar-popup [data-selected-single="true"] { background: var(--primary); color: var(--primary-foreground); }
 
 /* The export button lines up with the controls, not with their labels. */
-.report-filter-actions { display: flex; min-height: 36px; align-items: end; gap: 8px; margin-top: 26px; }
-.report-filter-actions > button { height: 36px; min-height: 36px; }
+.report-filter-actions { display: flex; min-height: 40px; align-items: end; gap: 8px; margin-top: 26px; }
+.report-filter-actions > button { height: 40px; min-height: 40px; }
 
 .report-plain-message { padding: 48px 0; color: var(--muted-foreground); text-align: center; }
 .report-error-note { border-radius: var(--radius); background: var(--brick-soft); padding: 12px 16px; color: var(--destructive); font-size: 14px; }
@@ -420,7 +444,7 @@
 .report-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .report-section-heading p { margin: 4px 0 0; color: var(--muted-foreground); font-size: 13px; }
 .report-currency-select { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
-.report-currency-select select { width: auto; min-width: 96px; height: 36px; }
+.report-currency-select select { width: auto; min-width: 96px; height: 40px; }
 .report-chart { width: 100%; height: 280px; margin: 0 0 8px; }
 
 /* Report tables are the admin table, at the admin's scale. */
