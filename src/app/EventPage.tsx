@@ -5,6 +5,7 @@ import posterImage from "@/imports/poster.jpg";
 import { functions } from "@/lib/firebase";
 import RegistrationForm, { type GroupConfirmation, type RegistrationConfirmation } from "./RegistrationForm";
 import GroupRegistrationOutcome from "./components/GroupRegistrationOutcome";
+import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
 import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
 
 declare global {
@@ -164,24 +165,43 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
  * Paybill payment, and a free school entry. Only the server marks an entry
  * paid, so "confirmed" here can only follow a capture it verified.
  */
-function RegistrationOutcome({ confirmation, onDone }: { confirmation: RegistrationConfirmation; onDone: () => void }) {
+function RegistrationOutcome({ confirmation, onDone, onCreateOrder, onApproveOrder, paymentError }: {
+  confirmation: RegistrationConfirmation;
+  onDone: () => void;
+  onCreateOrder?: () => Promise<string>;
+  onApproveOrder?: (data: { orderID: string }) => Promise<void>;
+  paymentError?: string;
+}) {
   /*
    * An M-Pesa entry is saved but not paid, and the heading says so rather
-   * than thanking someone for a payment they still have to make.
+   * than thanking someone for a payment they still have to make. An unpaid
+   * PayPal entry is in the same position, so it says the same thing and
+   * offers the button to settle it rather than telling anyone to start over.
    */
-  const awaitingMpesa = confirmation.paymentStatus !== "verified" &&
-    confirmation.paymentMethod !== "paypal" && confirmation.feeKes > 0;
+  const unpaid = confirmation.paymentStatus !== "verified";
+  const awaitingMpesa = unpaid && confirmation.paymentMethod !== "paypal" && confirmation.feeKes > 0;
+  const awaitingPayPal = unpaid && confirmation.paymentMethod === "paypal";
+  const canPayHere = awaitingPayPal && Boolean(onCreateOrder && onApproveOrder);
   return <>
-    <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2 tabIndex={-1}>{awaitingMpesa ? "Registration received – payment pending" : "Thank you for registering!"}</h2><p>Your {confirmation.category} registration is saved. Reference: <strong>{confirmation.registrationId}</strong></p></div></div>
+    <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2 tabIndex={-1}>{awaitingMpesa || awaitingPayPal ? "Registration received – payment pending" : "Thank you for registering!"}</h2><p>Your {confirmation.category} registration is saved. Reference: <strong>{confirmation.registrationId}</strong></p></div></div>
+    {canPayHere && <div className="run-payment-instructions run-pay-now">
+      <h3>Pay {formatUsdAmount(confirmation.amount)} by PayPal or card</h3>
+      <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
+      <p className="run-group-body">Charged once, in US dollars. Your place is confirmed as soon as the payment clears.</p>
+      {paymentError && <p role="alert" className="run-payment-error">{paymentError}</p>}
+      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} />
+    </div>}
     {confirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
       <h3>Payment confirmed</h3>
       <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
-      <p>Your {confirmation.tier} entry is paid and confirmed. No further payment is needed.</p>
+      <p className="run-group-body">Your {confirmation.tier} entry is paid and confirmed. No further payment is needed.</p>
       {confirmation.paymentReceipt && <p className="run-payment-pending">PayPal receipt: <strong>{confirmation.paymentReceipt}</strong>. Keep this with your registration reference.</p>}
     </div> : confirmation.paymentMethod === "paypal" ? <div className="run-payment-instructions">
-      <h3>Your {confirmation.tier} entry fee is not yet paid</h3>
-      <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
-      <p>Your place is saved. To pay by PayPal or card, register again with this reference to hand, or contact the Foundation and quote it.</p>
+      {!canPayHere && <>
+        <h3>Your {confirmation.tier} entry fee is not yet paid</h3>
+        <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
+        <p className="run-group-body">Your place is saved. To pay by PayPal or card, register again with this reference to hand, or contact the Foundation and quote it.</p>
+      </>}
       {confirmation.feeKes > 0 && <>
         <h3>Or pay {formatKes(confirmation.feeKes)} by M-Pesa instead</h3>
         <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(confirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
@@ -194,7 +214,9 @@ function RegistrationOutcome({ confirmation, onDone }: { confirmation: Registrat
       <ol><li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li><li>Select <strong>Pay Bill</strong>.</li><li>Business Number: <strong>247247</strong></li><li>Account Number: <strong>208617</strong></li><li>Enter <strong>{formatKes(confirmation.feeKes)}</strong> and complete payment with your PIN.</li></ol>
       <p className="run-payment-pending">Your registration remains pending until the Foundation confirms payment. Keep your registration reference for your records.</p>
     </div> : <p className="run-payment-pending run-student-confirmation">Your beneficiary-school entry is free and is pending school eligibility confirmation.</p>}
-    <button type="button" className="run-confirmation-dismiss" onClick={onDone}>Done</button>
+    <div className="run-group-actions">
+      <button type="button" className="run-confirmation-dismiss" onClick={onDone}>Back to event page</button>
+    </div>
   </>;
 }
 
@@ -211,6 +233,7 @@ export function EventPage({
   const [registrationConfirmation, setRegistrationConfirmation] = useState<RegistrationConfirmation | null>(null);
   const [sponsorConfirmationId, setSponsorConfirmationId] = useState<string | null>(null);
   const [groupConfirmation, setGroupConfirmation] = useState<GroupConfirmation | null>(null);
+  const [confirmationPaymentError, setConfirmationPaymentError] = useState("");
   /*
    * The registration the form is currently asking PayPal to pay for, and the
    * unpaid notice shown in its place when someone closes the dialog without
@@ -219,37 +242,92 @@ export function EventPage({
    */
   const [pendingPayPalConfirmation, setPendingPayPalConfirmation] = useState<RegistrationConfirmation | null>(null);
   const [unpaidNotice, setUnpaidNotice] = useState<RegistrationConfirmation | null>(null);
-  const confirmationRef = useRef<HTMLElement>(null);
-
   /*
-   * Once a registration is saved the dialog closes, and the confirmation has
-   * to be the next thing the person sees. Scrolling to the top of the panel
-   * rather than its centre keeps the heading and the reference on screen
-   * together, and moving focus to the heading takes a keyboard or screen
-   * reader user there too, instead of leaving them where the dialog was.
-   *
-   * Focus is moved without its own scroll so it cannot fight the smooth one.
+   * The confirmation replaces the page, so there is nothing to scroll past.
+   * The window still starts wherever the event page left it, so it is put
+   * back to the top and focus moved to the heading for keyboard and screen
+   * reader users.
    */
   useEffect(() => {
     if (!registrationConfirmation && !groupConfirmation) return;
-    /*
-     * Waiting two frames lets the dialog finish unmounting and release its
-     * scroll lock first. Scrolling before that leaves the page settling a
-     * few hundred pixels short, with the hero still above the panel.
-     */
-    let frame = 0;
-    const settle = () => {
-      const panel = confirmationRef.current;
-      if (!panel) return;
-      const top = panel.getBoundingClientRect().top + window.scrollY - 16;
-      window.scrollTo({ top: Math.max(top, 0), behavior: "smooth" });
-      panel.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
-    };
-    frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(settle);
+    window.scrollTo({ top: 0, behavior: "auto" });
+    const frame = window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(".run-confirmation-page h2")
+        ?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [registrationConfirmation, groupConfirmation]);
+
+  const backToEvent = () => {
+    setRegistrationConfirmation(null);
+    setGroupConfirmation(null);
+    setConfirmationPaymentError("");
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  /*
+   * Paying from the confirmation view. Someone who closed the dialog, chose
+   * "pay later", or had a PayPal attempt fail still has a saved entry and a
+   * reference; this is where they settle it, without entering anything
+   * again. A capture updates the confirmation in place, so the same view
+   * becomes the paid receipt.
+   */
+  const handleCreateGroupOrder = async (): Promise<string> => {
+    if (!functions || !groupConfirmation) throw new Error("PayPal checkout is unavailable right now.");
+    setConfirmationPaymentError("");
+    const startOrder = httpsCallable<{ groupId: string }, { orderId: string }>(functions, "startRacePayPalOrder");
+    const result = await startOrder({ groupId: groupConfirmation.groupId });
+    return result.data.orderId;
+  };
+
+  const handleApproveGroupOrder = async (data: { orderID: string }) => {
+    if (!functions || !groupConfirmation) return;
+    setConfirmationPaymentError("");
+    try {
+      const capture = httpsCallable<
+        { groupId: string; orderId: string },
+        { paymentStatus: "pending" | "verified"; paymentReceipt?: string; amount?: number }
+      >(functions, "captureRacePayPalOrder");
+      const result = await capture({ groupId: groupConfirmation.groupId, orderId: data.orderID });
+      setGroupConfirmation({
+        ...groupConfirmation,
+        paymentStatus: result.data.paymentStatus,
+        paymentReceipt: result.data.paymentReceipt,
+        currency: "USD",
+        total: typeof result.data.amount === "number" ? result.data.amount : groupConfirmation.total,
+      });
+    } catch (cause) {
+      setConfirmationPaymentError(cause instanceof Error ? cause.message : "PayPal could not confirm this payment. Please try again.");
+    }
+  };
+
+  const handleCreateIndividualOrder = async (): Promise<string> => {
+    if (!functions || !registrationConfirmation) throw new Error("PayPal checkout is unavailable right now.");
+    setConfirmationPaymentError("");
+    const startOrder = httpsCallable<{ registrationId: string }, { orderId: string }>(functions, "startRacePayPalOrder");
+    const result = await startOrder({ registrationId: registrationConfirmation.registrationId });
+    return result.data.orderId;
+  };
+
+  const handleApproveIndividualOrder = async (data: { orderID: string }) => {
+    if (!functions || !registrationConfirmation) return;
+    setConfirmationPaymentError("");
+    try {
+      const capture = httpsCallable<
+        { registrationId: string; orderId: string },
+        { paymentStatus: "pending" | "verified"; paymentReceipt?: string; amount?: number }
+      >(functions, "captureRacePayPalOrder");
+      const result = await capture({ registrationId: registrationConfirmation.registrationId, orderId: data.orderID });
+      setRegistrationConfirmation({
+        ...registrationConfirmation,
+        paymentStatus: result.data.paymentStatus,
+        paymentReceipt: result.data.paymentReceipt,
+        amount: typeof result.data.amount === "number" ? result.data.amount : registrationConfirmation.amount,
+      });
+    } catch (cause) {
+      setConfirmationPaymentError(cause instanceof Error ? cause.message : "PayPal could not confirm this payment. Please try again.");
+    }
+  };
 
   const closeDialog = () => {
     setActiveDialog(null);
@@ -329,14 +407,39 @@ export function EventPage({
     };
   }, [activeDialog, pendingPayPalConfirmation, unpaidNotice]);
 
+  /*
+   * A finished registration replaces the page rather than being appended to
+   * it. Leaving the hero in place meant landing on the banner with the
+   * reference somewhere below, and no amount of scrolling makes that the
+   * first thing someone sees on a small screen. The site header stays; the
+   * event page is one button away.
+   */
+  if (registrationConfirmation || groupConfirmation) {
+    return <div className="run-page run-confirmation-page">
+      <section className="layout run-registration-confirmation" role="status" aria-live="polite">
+        {groupConfirmation ? (
+          <GroupRegistrationOutcome
+            confirmation={groupConfirmation}
+            onDone={backToEvent}
+            onCreateOrder={handleCreateGroupOrder}
+            onApproveOrder={handleApproveGroupOrder}
+            paymentError={confirmationPaymentError}
+          />
+        ) : registrationConfirmation ? (
+          <RegistrationOutcome
+            confirmation={registrationConfirmation}
+            onDone={backToEvent}
+            onCreateOrder={handleCreateIndividualOrder}
+            onApproveOrder={handleApproveIndividualOrder}
+            paymentError={confirmationPaymentError}
+          />
+        ) : null}
+      </section>
+    </div>;
+  }
+
   return <div className="run-page">
     <section className="run-hero"><div className="layout run-hero-inner"><div className="run-hero-copy"><span className="eyebrow">Move for education</span><h1>Miles for Minds:<br /><em>The Wahome Foundation Run</em></h1><p>Join us to support children’s education through the Thomas D.K. Wahome Scholarship Program.</p><div className="run-hero-details"><span><CalendarDays size={18} /> Saturday, January 9, 2027</span><span><Clock3 size={18} /> 7:00 AM</span><span><MapPin size={18} /> Mugumo Center</span></div><div className="run-hero-actions"><button type="button" className="button button-gold" onClick={openRegistration}>Register <ArrowRight size={17} /></button><button type="button" className="button button-outline" onClick={() => setActiveDialog("sponsor")}>Become a Sponsor <HeartHandshake size={17} /></button></div></div></div></section>
-    {registrationConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
-      <RegistrationOutcome confirmation={registrationConfirmation} onDone={() => setRegistrationConfirmation(null)} />
-    </section>}
-    {groupConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
-      <GroupRegistrationOutcome confirmation={groupConfirmation} onDone={() => setGroupConfirmation(null)} />
-    </section>}
     <section className="run-signup-section">
       <div className="layout">
         <div className="run-purpose">

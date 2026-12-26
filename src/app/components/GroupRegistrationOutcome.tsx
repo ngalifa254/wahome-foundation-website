@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, Copy, Printer } from "lucide-react";
+import PayPalCheckoutButton from "./PayPalCheckoutButton";
 import { MPESA_PAYBILL } from "../../lib/mpesa";
 import { FOUNDATION_CONTACT_EMAIL } from "../../lib/contact";
 import { formatGroupAmount, groupDiscountPercent } from "../../lib/racePricing";
@@ -19,9 +20,15 @@ import type { GroupConfirmation } from "../RegistrationForm";
 export default function GroupRegistrationOutcome({
   confirmation,
   onDone,
+  onCreateOrder,
+  onApproveOrder,
+  paymentError,
 }: {
   confirmation: GroupConfirmation;
   onDone: () => void;
+  onCreateOrder?: () => Promise<string>;
+  onApproveOrder?: (data: { orderID: string }) => Promise<void>;
+  paymentError?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const paid = confirmation.paymentStatus === "verified";
@@ -75,14 +82,21 @@ export default function GroupRegistrationOutcome({
    * in the ordinary order.
    */
   const awaitingMpesa = !paid && isMpesa;
+  const awaitingPayPal = !paid && !isMpesa;
+  const canPayHere = awaitingPayPal && Boolean(onCreateOrder && onApproveOrder);
 
   const paymentBlock = <section className="run-payment-instructions" aria-labelledby="group-payment-heading">
-    <h3 id="group-payment-heading">{paid ? "Payment" : awaitingMpesa ? `Pay ${money(confirmation.total)} by M-Pesa` : "Payment"}</h3>
+    <h3 id="group-payment-heading">{paid ? "Payment" : awaitingMpesa ? `Pay ${money(confirmation.total)} by M-Pesa` : `Pay ${money(confirmation.total)} by PayPal or card`}</h3>
     {!paid && <p className="run-payment-amount">{money(confirmation.total)}</p>}
 
     {paid ? <>
       <p className="run-group-body">Every place in this group is paid and confirmed. No further payment is needed.</p>
       {confirmation.paymentReceipt && <p className="run-payment-pending">Receipt: <strong>{confirmation.paymentReceipt}</strong>. Keep this with your group reference.</p>}
+    </> : canPayHere ? <>
+      <p className="run-group-body">Charged once, in US dollars, for the whole group. Every place is confirmed as soon as the payment clears.</p>
+      {paymentError && <p role="alert" className="run-payment-error">{paymentError}</p>}
+      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} />
+      <p className="run-payment-pending">The group stays pending until this payment is confirmed. Keep reference <strong>{confirmation.groupReference}</strong> for your records.</p>
     </> : awaitingMpesa ? <>
       <ol className="run-payment-steps">
         <li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li>
@@ -100,7 +114,7 @@ export default function GroupRegistrationOutcome({
       </p>
       <p className="run-payment-pending">The group stays pending until the Foundation confirms payment. Keep this reference for your records.</p>
     </> : <>
-      <p className="run-group-body">Your group's places are saved. To pay {money(confirmation.total)} by PayPal or card, open the registration form again with this reference to hand, or contact the Foundation and quote it.</p>
+      <p className="run-group-body">To pay {money(confirmation.total)} by PayPal or card, open the registration form again with this reference to hand, or contact the Foundation and quote it.</p>
       <p className="run-payment-pending">The group stays pending until payment is confirmed. Keep this reference for your records.</p>
     </>}
   </section>;
@@ -129,7 +143,7 @@ export default function GroupRegistrationOutcome({
       <CheckCircle2 size={25} aria-hidden="true" />
       <div>
         <span className="eyebrow">Group registration received</span>
-        <h2 tabIndex={-1}>{paid ? "Your group is paid and confirmed" : awaitingMpesa ? "Registration received – payment pending" : "Your group's places are saved"}</h2>
+        <h2 tabIndex={-1}>{paid ? "Your group is paid and confirmed" : "Registration received – payment pending"}</h2>
         <p>
           {confirmation.groupName ? <>{confirmation.groupName} — </> : null}
           Reference: <strong>{confirmation.groupReference}</strong>
@@ -137,7 +151,7 @@ export default function GroupRegistrationOutcome({
       </div>
     </div>
 
-    {awaitingMpesa ? <>{paymentBlock}{detailsBlock}</> : <>{detailsBlock}{paymentBlock}</>}
+    {paid ? <>{detailsBlock}{paymentBlock}</> : <>{paymentBlock}{detailsBlock}</>}
 
     <div className="run-group-actions">
       <button type="button" className="run-group-action" onClick={() => void handleCopy()}>
@@ -148,7 +162,7 @@ export default function GroupRegistrationOutcome({
         <Printer size={15} aria-hidden="true" />
         Print
       </button>
-      <button type="button" className="run-confirmation-dismiss" onClick={onDone}>Done</button>
+      <button type="button" className="run-confirmation-dismiss" onClick={onDone}>Back to event page</button>
     </div>
     <p aria-live="polite" className="sr-only">{copied ? "Group details copied to the clipboard." : ""}</p>
   </div>;

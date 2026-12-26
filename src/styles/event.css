@@ -260,3 +260,25 @@
   .run-group-outcome .run-payment-instructions { margin-left:0; border:0; padding:0; }
   .run-group-outcome .run-confirmation-heading svg { display:none; }
 }
+
+/*
+ * The confirmation view. It replaces the event page rather than sitting
+ * under the hero, so the reference and the amount are the first things on
+ * screen at any width, with no scrolling and nothing to scroll past.
+ */
+.run-confirmation-page { padding-block: 34px 72px; background: #fff; }
+.run-confirmation-page .run-registration-confirmation { margin: 0; }
+.run-confirmation-page .run-confirmation-heading h2 { margin-top: 2px; }
+/*
+ * The site gives every section on an inner page 65px of vertical padding,
+ * which on this page opened a blank band above each payment block. The
+ * confirmation view does its own spacing, so the inherited padding goes.
+ */
+.run-confirmation-page .run-payment-instructions { padding: 20px; }
+@media (max-width: 640px) { .run-confirmation-page .run-payment-instructions { padding: 15px; } }
+.run-payment-error { margin: 12px 0; border-radius: 10px; background: #fdecec; padding: 10px 12px; color: #a32020; font-size: var(--type-small); line-height: 1.55; }
+.run-pay-now { border-color: #bcd9c7; background: #f6fbf8; }
+
+@media (max-width: 640px) {
+  .run-confirmation-page { padding-block: 20px 44px; }
+}
