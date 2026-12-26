@@ -1,3 +1,8 @@
+import {
+  MPESA_CODE_MESSAGE,
+  normalizeMpesaTransactionCode,
+} from "./fieldValidation.js";
+
 export interface MpesaDonationInput {
   firstName: string;
   lastName: string;
@@ -103,13 +108,12 @@ export function normalizeMpesaDonation(
     );
   }
 
-  const code = typeof data.code === "string" ?
-    data.code.trim().toUpperCase() :
-    "";
-  if (!/^[A-Z0-9]{10}$/.test(code)) {
-    throw new MpesaDonationError(
-      "Enter the 10-character M-Pesa confirmation code from your SMS.",
-    );
+  // The one definition of an M-Pesa code, shared with group confirmation.
+  let code: string;
+  try {
+    code = normalizeMpesaTransactionCode(data.code);
+  } catch {
+    throw new MpesaDonationError(MPESA_CODE_MESSAGE);
   }
 
   return {firstName, lastName, email, phone, amountKes, code};

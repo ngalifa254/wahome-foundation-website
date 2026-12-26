@@ -7,10 +7,12 @@ import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
-import {ALLOWED_RACE_CATEGORIES, normalizeEmailAddress, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
+import {ALLOWED_RACE_CATEGORIES, MPESA_CODE_MESSAGE, normalizeEmailAddress, normalizeMpesaTransactionCode, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
 import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
 import {composeGroupConfirmationEmail, FOUNDATION_CONTACT_EMAIL} from "./raceGroupEmail.js";
 import {checkOrderUsable, reconciliationFields} from "./racePaymentGuards.js";
+import {assertMpesaCodeUnused, MpesaCodeReusedError, previewMemberWithdrawal, WithdrawalError} from "./raceGroupChanges.js";
+import {priceGroup} from "./raceGroupPricing.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
@@ -2131,6 +2133,14 @@ export const confirmRaceRegistration = onCall(async (request) => {
   const registration = snapshot.data();
   if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
   if (registration.paymentStatus === "verified") return {paymentStatus: "verified" as const};
+  /*
+   * A group pays once for everyone, so one member cannot be confirmed on
+   * their own: doing so would record money nobody paid separately and leave
+   * the group's own total disagreeing with its members.
+   */
+  if (registration.groupId) {
+    throw new HttpsError("failed-precondition", "This entry is part of a group. Confirm the group's payment instead, which confirms every participant together.");
+  }
   if (registration.paymentProvider === "paypal" && typeof registration.paypalOrderId === "string") {
     throw new HttpsError("failed-precondition", "This registration has an existing PayPal order. Verify that payment through the PayPal reconciliation tools.");
   }
@@ -2162,6 +2172,404 @@ export const confirmRaceRegistration = onCall(async (request) => {
     adminConfirmedBy: request.auth.uid,
   });
   return {paymentStatus: "verified" as const};
+});
+
+/*
+ * Staff confirm a whole group's payment in one action.
+ *
+ * An M-Pesa group must be confirmed with the confirmation code from the
+ * statement. The account number is the same for every payer, so the code is
+ * the only thing that ties a particular payment to a particular group, and a
+ * code already used to confirm another group is refused inside the
+ * transaction rather than silently confirming two groups from one payment.
+ *
+ * Withdrawn members are skipped: a member withdrawn before payment is part of
+ * neither the head count nor the money.
+ */
+export const confirmRaceGroup = onCall(async (request) => {
+  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to confirm group registrations.");
+  const data = request.data as Record<string, unknown> | null;
+  const groupId = readGroupId(data);
+  const {groupRef, group} = await loadRaceGroup(groupId);
+  if (group.paymentStatus === "verified") {
+    return {paymentStatus: "verified" as const, alreadyVerified: true, memberCount: Number(group.participantCount || 0)};
+  }
+  if (group.registrationStatus === "cancelled") {
+    throw new HttpsError("failed-precondition", "This group has been cancelled.");
+  }
+  if (group.paymentProvider === "paypal" && typeof group.paypalOrderId === "string" && group.paypalOrderId) {
+    throw new HttpsError("failed-precondition", "This group has an open PayPal order. Verify that payment through the PayPal reconciliation tools.");
+  }
+
+  const isMpesaGroup = group.paymentMethod !== "paypal";
+  let transactionCode = "";
+  if (isMpesaGroup) {
+    try {
+      transactionCode = normalizeMpesaTransactionCode(data?.mpesaTransactionCode);
+    } catch (error) {
+      throw new HttpsError("invalid-argument", error instanceof Error ? error.message : MPESA_CODE_MESSAGE);
+    }
+  }
+
+  const membersQuery = db.collection("eventRegistrations").where("groupId", "==", groupId);
+  const codeRef = transactionCode ? db.collection("raceGroupMpesaCodes").doc(transactionCode) : null;
+  const confirmedKes = typeof group.totalKes === "number" ? group.totalKes : Number(group.total || 0);
+
+  const result = await db.runTransaction(async (transaction) => {
+    const reads = await Promise.all([
+      transaction.get(groupRef),
+      transaction.get(membersQuery),
+      ...(codeRef ? [transaction.get(codeRef)] : []),
+    ]);
+    const groupSnapshot = reads[0] as FirebaseFirestore.DocumentSnapshot;
+    const memberSnapshot = reads[1] as FirebaseFirestore.QuerySnapshot;
+    const current = groupSnapshot.data();
+    if (!current) throw new HttpsError("not-found", "We could not find this group registration.");
+    if (current.paymentStatus === "verified") {
+      return {alreadyVerified: true, memberCount: Number(current.participantCount || 0)};
+    }
+    if (codeRef) {
+      const codeSnapshot = reads[2] as FirebaseFirestore.DocumentSnapshot;
+      try {
+        assertMpesaCodeUnused(codeSnapshot.exists ? codeSnapshot.data() ?? null : null, groupId);
+      } catch (error) {
+        if (error instanceof MpesaCodeReusedError) {
+          throw new HttpsError("already-exists", error.message, {reason: "mpesa-code-reused"});
+        }
+        throw error;
+      }
+    }
+
+    const live = memberSnapshot.docs.filter((document) => liveGroupMember(document.data()));
+    transaction.update(groupRef, {
+      paymentStatus: "verified",
+      paymentMethod: isMpesaGroup ? "mpesa" : "paypal",
+      paymentProvider: isMpesaGroup ? "mpesa" : "paypal",
+      currency: isMpesaGroup ? "KES" : current.currency || "USD",
+      total: isMpesaGroup ? confirmedKes : Number(current.total || 0),
+      mpesaTransactionCode: transactionCode || null,
+      paymentReceipt: transactionCode || current.paymentReceipt || null,
+      paidAt: FieldValue.serverTimestamp(),
+      adminConfirmedAt: FieldValue.serverTimestamp(),
+      adminConfirmedBy: uid,
+      paymentError: FieldValue.delete(),
+    });
+    for (const member of live) {
+      const memberData = member.data();
+      transaction.update(member.ref, {
+        paymentStatus: "verified",
+        paymentMethod: isMpesaGroup ? "mpesa" : "paypal",
+        paymentProvider: isMpesaGroup ? "mpesa" : "paypal",
+        currency: isMpesaGroup ? "KES" : memberData.currency || "USD",
+        amount: isMpesaGroup ?
+          (typeof memberData.shareKes === "number" ? memberData.shareKes : memberData.amount ?? 0) :
+          memberData.amount ?? 0,
+        mpesaTransactionCode: transactionCode || null,
+        paymentReceipt: transactionCode || memberData.paymentReceipt || null,
+        paidAt: FieldValue.serverTimestamp(),
+        adminConfirmedAt: FieldValue.serverTimestamp(),
+        adminConfirmedBy: uid,
+      });
+    }
+    if (codeRef) {
+      transaction.set(codeRef, {
+        groupId,
+        groupReference: current.groupReference || null,
+        confirmedAt: FieldValue.serverTimestamp(),
+        confirmedBy: uid,
+      });
+    }
+    return {alreadyVerified: false, memberCount: live.length};
+  });
+
+  if (!result.alreadyVerified) await queueGroupConfirmationEmail(groupId);
+  return {paymentStatus: "verified" as const, ...result};
+});
+
+/*
+ * Shows what withdrawing one participant would do, changing nothing.
+ *
+ * The fingerprint it returns is handed back to withdrawRaceGroupMember, which
+ * refuses to save if the group has moved on in the meantime.
+ */
+export const previewRaceGroupWithdrawal = onCall(async (request) => {
+  await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  const data = request.data as Record<string, unknown> | null;
+  const groupId = readGroupId(data);
+  const memberId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
+  const {group} = await loadRaceGroup(groupId);
+  const memberSnapshot = await db.collection("eventRegistrations").where("groupId", "==", groupId).get();
+  try {
+    const preview = previewMemberWithdrawal({
+      members: memberSnapshot.docs.map((document) => ({
+        id: document.id,
+        registrationTier: String(document.data().registrationTier || ""),
+        memberStatus: document.data().memberStatus,
+        registrationStatus: document.data().registrationStatus,
+      })),
+      memberId,
+      currency: group.currency === "USD" ? "USD" : "KES",
+      currentTotal: Number(group.total || 0),
+      paymentStatus: String(group.paymentStatus || "pending"),
+    });
+    return {
+      ...preview,
+      groupReference: group.groupReference || "",
+      paymentMethod: group.paymentMethod || "mpesa",
+      hasOpenPayPalOrder: Boolean(group.paypalOrderId),
+    };
+  } catch (error) {
+    if (error instanceof WithdrawalError) {
+      throw new HttpsError(error.reason === "last-member" ? "failed-precondition" : "invalid-argument", error.message, {reason: error.reason});
+    }
+    throw error;
+  }
+});
+
+/*
+ * Withdraws one participant from a group.
+ *
+ * A pending group is re-priced on the server and any PayPal order open for
+ * the old total is released, so it can never be captured afterwards. A paid
+ * group keeps its total and the share stays in the money received.
+ *
+ * The group is re-read inside the transaction and compared with the
+ * fingerprint the preview was taken from. If anything has changed, nothing is
+ * written and the caller is told to take a fresh preview.
+ */
+export const withdrawRaceGroupMember = onCall({
+  secrets: [paypalClientId, paypalClientSecret],
+  timeoutSeconds: 30,
+}, async (request) => {
+  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  const data = request.data as Record<string, unknown> | null;
+  const groupId = readGroupId(data);
+  const memberId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
+  const expectedFingerprint = typeof data?.fingerprint === "string" ? data.fingerprint : "";
+  if (!expectedFingerprint) throw new HttpsError("invalid-argument", "Take a fresh preview before withdrawing a participant.");
+
+  const {groupRef, group} = await loadRaceGroup(groupId);
+
+  /*
+   * An order open for the old total must stop being payable. PayPal is asked
+   * first whether it took money: if it did, nothing is changed and the admin
+   * is sent to reconciliation, exactly as the switch to M-Pesa does.
+   */
+  const openOrderId = typeof group.paypalOrderId === "string" ? group.paypalOrderId : "";
+  let releaseOrder = false;
+  if (group.paymentStatus !== "verified" && openOrderId) {
+    let openOrder;
+    try {
+      openOrder = await getPayPalOrder({
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+        amount: formatRaceUsdPrice(typeof group.paypalOrderAmountUsd === "number" ? group.paypalOrderAmountUsd : Number(group.totalUsd || 0)),
+        currency: donationCurrency,
+        reference: groupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+      }, openOrderId, paypalMode.value());
+    } catch (error) {
+      console.error("PayPal group order lookup failed during withdrawal", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal could not confirm whether this group's order was paid, so nothing was changed. Try again, or use the PayPal reconciliation tools.");
+    }
+    if (paypalOrderHasPayment(openOrder)) {
+      throw new HttpsError("failed-precondition", "This group's PayPal order has already taken a payment. Use the PayPal reconciliation tools before withdrawing anyone.");
+    }
+    releaseOrder = true;
+  }
+
+  const membersQuery = db.collection("eventRegistrations").where("groupId", "==", groupId);
+  return db.runTransaction(async (transaction) => {
+    const [groupSnapshot, memberSnapshot] = await Promise.all([
+      transaction.get(groupRef),
+      transaction.get(membersQuery),
+    ]);
+    const current = groupSnapshot.data();
+    if (!current) throw new HttpsError("not-found", "We could not find this group registration.");
+
+    const members = memberSnapshot.docs.map((document) => ({
+      id: document.id,
+      registrationTier: String(document.data().registrationTier || ""),
+      memberStatus: document.data().memberStatus,
+      registrationStatus: document.data().registrationStatus,
+    }));
+
+    let preview;
+    try {
+      preview = previewMemberWithdrawal({
+        members,
+        memberId,
+        currency: current.currency === "USD" ? "USD" : "KES",
+        currentTotal: Number(current.total || 0),
+        paymentStatus: String(current.paymentStatus || "pending"),
+      });
+    } catch (error) {
+      if (error instanceof WithdrawalError) {
+        throw new HttpsError(error.reason === "last-member" ? "failed-precondition" : "invalid-argument", error.message, {reason: error.reason});
+      }
+      throw error;
+    }
+
+    /*
+     * The group as it is now must be the group the preview was taken from.
+     * Anything else and the figures an admin approved are already out of
+     * date, so nothing is written and a new preview is returned instead.
+     */
+    if (preview.fingerprint !== expectedFingerprint) {
+      throw new HttpsError("aborted", "This group changed while you were reviewing it. Check the new figures and try again.", {
+        reason: "stale-preview",
+        preview: {
+          previousCount: preview.previousCount,
+          newCount: preview.newCount,
+          previousTotal: preview.previousTotal,
+          newTotal: preview.newTotal,
+          currency: preview.currency,
+          groupHasPaid: preview.groupHasPaid,
+          fingerprint: preview.fingerprint,
+        },
+      });
+    }
+
+    const memberRef = db.collection("eventRegistrations").doc(memberId);
+    transaction.update(memberRef, {
+      memberStatus: "withdrawn",
+      withdrawnAt: FieldValue.serverTimestamp(),
+      withdrawnBy: uid,
+      /*
+       * A member withdrawn after the group paid keeps their share in the
+       * money received, so the record still matches what was taken. One
+       * withdrawn before payment counts for nothing.
+       */
+      countsTowardMoney: preview.groupHasPaid,
+    });
+
+    if (preview.groupHasPaid) {
+      transaction.update(groupRef, {
+        participantCount: preview.newCount,
+        withdrawnCount: FieldValue.increment(1),
+      });
+      return {
+        groupHasPaid: true,
+        participantCount: preview.newCount,
+        total: preview.newTotal,
+        currency: preview.currency,
+        totalChanged: false,
+      };
+    }
+
+    // Pending: re-price the group and re-share the new total.
+    const repriced = preview.repriced!;
+    const tiers = repriced.memberIds.map((id) => members.find((member) => member.id === id)!.registrationTier);
+    const repricedKes = priceGroup(tiers, "KES");
+    const repricedUsd = priceGroup(tiers, "USD");
+    transaction.update(groupRef, {
+      participantCount: preview.newCount,
+      withdrawnCount: FieldValue.increment(1),
+      subtotal: repriced.subtotal,
+      discount: repriced.discount,
+      total: repriced.total,
+      subtotalKes: repricedKes.subtotal,
+      discountKes: repricedKes.discount,
+      totalKes: repricedKes.total,
+      subtotalUsd: repricedUsd.subtotal,
+      discountUsd: repricedUsd.discount,
+      totalUsd: repricedUsd.total,
+      repricedAt: FieldValue.serverTimestamp(),
+      repricedBy: uid,
+      ...(releaseOrder ? {
+        abandonedPaypalOrderId: openOrderId,
+        paypalOrderId: FieldValue.delete(),
+        paypalOrderAmountUsd: FieldValue.delete(),
+      } : {}),
+    });
+    repriced.memberIds.forEach((id, index) => {
+      transaction.update(db.collection("eventRegistrations").doc(id), {
+        amount: repriced.shares[index],
+        shareKes: repricedKes.shares[index],
+        shareUsd: repricedUsd.shares[index],
+      });
+    });
+    transaction.update(memberRef, {amount: 0});
+
+    return {
+      groupHasPaid: false,
+      participantCount: preview.newCount,
+      total: repriced.total,
+      currency: preview.currency,
+      totalChanged: repriced.total !== preview.previousTotal,
+      releasedPayPalOrder: releaseOrder ? openOrderId : null,
+    };
+  });
+});
+
+/*
+ * Cancels a whole group.
+ *
+ * A pending group's PayPal order is checked with PayPal first, exactly as a
+ * withdrawal does, and released only if it took no money. A paid group keeps
+ * its money in the received totals and is not refunded here.
+ */
+export const cancelRaceGroup = onCall({
+  secrets: [paypalClientId, paypalClientSecret],
+  timeoutSeconds: 30,
+}, async (request) => {
+  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  const groupId = readGroupId(request.data);
+  const {groupRef, group} = await loadRaceGroup(groupId);
+  if (group.registrationStatus === "cancelled") {
+    return {registrationStatus: "cancelled" as const, alreadyCancelled: true, moneyKept: group.paymentStatus === "verified"};
+  }
+
+  const openOrderId = typeof group.paypalOrderId === "string" ? group.paypalOrderId : "";
+  let releaseOrder = false;
+  if (group.paymentStatus !== "verified" && openOrderId) {
+    let openOrder;
+    try {
+      openOrder = await getPayPalOrder({
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+        amount: formatRaceUsdPrice(typeof group.paypalOrderAmountUsd === "number" ? group.paypalOrderAmountUsd : Number(group.totalUsd || 0)),
+        currency: donationCurrency,
+        reference: groupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+      }, openOrderId, paypalMode.value());
+    } catch (error) {
+      console.error("PayPal group order lookup failed during cancellation", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal could not confirm whether this group's order was paid, so nothing was changed. Try again, or use the PayPal reconciliation tools.");
+    }
+    if (paypalOrderHasPayment(openOrder)) {
+      throw new HttpsError("failed-precondition", "This group's PayPal order has already taken a payment. Use the PayPal reconciliation tools before cancelling.");
+    }
+    releaseOrder = true;
+  }
+
+  const memberSnapshot = await db.collection("eventRegistrations").where("groupId", "==", groupId).get();
+  const batch = db.batch();
+  batch.update(groupRef, {
+    registrationStatus: "cancelled",
+    cancelledAt: FieldValue.serverTimestamp(),
+    cancelledBy: uid,
+    ...(releaseOrder ? {
+      abandonedPaypalOrderId: openOrderId,
+      paypalOrderId: FieldValue.delete(),
+      paypalOrderAmountUsd: FieldValue.delete(),
+    } : {}),
+  });
+  for (const member of memberSnapshot.docs) {
+    batch.update(member.ref, {
+      registrationStatus: "cancelled",
+      cancelledAt: FieldValue.serverTimestamp(),
+      cancelledBy: uid,
+    });
+  }
+  await batch.commit();
+  return {
+    registrationStatus: "cancelled" as const,
+    alreadyCancelled: false,
+    // A paid group's money stays in the received totals. Nothing is refunded.
+    moneyKept: group.paymentStatus === "verified",
+    memberCount: memberSnapshot.size,
+  };
 });
 
 /**
@@ -2224,6 +2632,14 @@ export const cancelRaceRegistration = onCall(async (request) => {
   const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change race registrations.");
   const {registrationRef, registration} = await loadRaceRegistration(request);
   if (registration.registrationStatus === "cancelled") return {registrationStatus: "cancelled" as const};
+  /*
+   * A group member leaves through withdrawRaceGroupMember, which knows
+   * whether the group has paid and re-prices it when it has not. Cancelling
+   * one member here would skip all of that.
+   */
+  if (registration.groupId) {
+    throw new HttpsError("failed-precondition", "This entry is part of a group. Withdraw the participant from the group instead, or cancel the whole group.");
+  }
   await registrationRef.update({
     registrationStatus: "cancelled",
     cancelledAt: FieldValue.serverTimestamp(),

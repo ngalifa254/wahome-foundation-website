@@ -84,6 +84,26 @@ export function normalizePhoneNumber(value: unknown): string {
   return phone;
 }
 
+/** The message shown when an M-Pesa confirmation code is not valid. */
+export const MPESA_CODE_MESSAGE =
+  "Enter the 10-character M-Pesa confirmation code from your SMS.";
+
+/**
+ * Normalises an M-Pesa confirmation code: trimmed and upper case.
+ *
+ * The same ten-character rule the donation flow has always used, shared so
+ * the group confirmation and the donation form cannot accept different codes.
+ * @param {unknown} value The untrusted code.
+ * @return {string} The normalised code.
+ */
+export function normalizeMpesaTransactionCode(value: unknown): string {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9]{10}$/.test(code)) {
+    throw new FieldValidationError(MPESA_CODE_MESSAGE);
+  }
+  return code;
+}
+
 /**
  * The race categories a registration may use.
  * Shared so the individual and group paths cannot accept different sets.
