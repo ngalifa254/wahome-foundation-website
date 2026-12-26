@@ -3,7 +3,8 @@ import { ArrowRight, CalendarDays, CheckCircle2, Clock3, MapPin, HeartHandshake,
 import { httpsCallable } from "firebase/functions";
 import posterImage from "@/imports/poster.jpg";
 import { functions } from "@/lib/firebase";
-import RegistrationForm, { type RegistrationConfirmation } from "./RegistrationForm";
+import RegistrationForm, { type GroupConfirmation, type RegistrationConfirmation } from "./RegistrationForm";
+import GroupRegistrationOutcome from "./components/GroupRegistrationOutcome";
 import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
 
 declare global {
@@ -203,6 +204,7 @@ export function EventPage({
   const [selectedTier, setSelectedTier] = useState<PaidRegistrationTier>("Regular");
   const [registrationConfirmation, setRegistrationConfirmation] = useState<RegistrationConfirmation | null>(null);
   const [sponsorConfirmationId, setSponsorConfirmationId] = useState<string | null>(null);
+  const [groupConfirmation, setGroupConfirmation] = useState<GroupConfirmation | null>(null);
   /*
    * The registration the form is currently asking PayPal to pay for, and the
    * unpaid notice shown in its place when someone closes the dialog without
@@ -226,6 +228,11 @@ export function EventPage({
 
   const handleRegistrationSuccess = (confirmation: RegistrationConfirmation) => {
     setRegistrationConfirmation(confirmation);
+    closeDialog();
+  };
+
+  const handleGroupRegistrationSuccess = (confirmation: GroupConfirmation) => {
+    setGroupConfirmation(confirmation);
     closeDialog();
   };
 
@@ -295,6 +302,9 @@ export function EventPage({
     {registrationConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
       <RegistrationOutcome confirmation={registrationConfirmation} onDone={() => setRegistrationConfirmation(null)} />
     </section>}
+    {groupConfirmation && <section ref={confirmationRef} className="layout run-registration-confirmation" role="status" aria-live="polite">
+      <GroupRegistrationOutcome confirmation={groupConfirmation} onDone={() => setGroupConfirmation(null)} />
+    </section>}
     <section className="run-signup-section">
       <div className="layout">
         <div className="run-purpose">
@@ -344,7 +354,7 @@ export function EventPage({
       <div className="run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
         <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmationId ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={requestCloseDialog} aria-label="Close dialog"><X size={20} /></button></header>
         <div className={`run-dialog-content${activeDialog === "registration" ? " registration-dialog-content" : ""}`}>
-          {activeDialog === "registration" ? (unpaidNotice ? <div className="run-registration-confirmation run-dialog-confirmation" role="status" aria-live="polite"><RegistrationOutcome confirmation={unpaidNotice} onDone={() => handleRegistrationSuccess(unpaidNotice)} /></div> : <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} onPaymentStepChange={setPendingPayPalConfirmation} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></>) : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
+          {activeDialog === "registration" ? (unpaidNotice ? <div className="run-registration-confirmation run-dialog-confirmation" role="status" aria-live="polite"><RegistrationOutcome confirmation={unpaidNotice} onDone={() => handleRegistrationSuccess(unpaidNotice)} /></div> : <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} onGroupRegistered={handleGroupRegistrationSuccess} onPaymentStepChange={setPendingPayPalConfirmation} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></>) : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
         </div>
       </div>
     </div>}
