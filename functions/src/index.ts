@@ -2,11 +2,13 @@
 import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
 import {FieldValue, Timestamp, getFirestore, type DocumentReference} from "firebase-admin/firestore";
-import {randomBytes, randomUUID} from "node:crypto";
+import {randomBytes, randomInt, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
+import {ALLOWED_RACE_CATEGORIES, normalizeEmailAddress, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
+import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
@@ -22,7 +24,8 @@ const paypalMode = defineString("PAYPAL_MODE", {default: "sandbox"});
 const eventSlug = "miles-for-minds-2027";
 const privacyNoticeVersion = "miles-for-minds-2027-v1";
 const registrationClosesAt = Date.parse("2027-01-06T00:00:00+03:00");
-const allowedCategories = new Set(["21k", "10k", "5k", "children_fun_run", "children_5k"]);
+// Shared with the group path, so the two cannot accept different categories.
+const allowedCategories = new Set(ALLOWED_RACE_CATEGORIES);
 
 setGlobalOptions({maxInstances: 10, region: "africa-south1"});
 
@@ -126,15 +129,11 @@ type TurnstileResult = {
  * @return {string} The validated field.
  */
 function requiredText(data: Record<string, unknown>, key: string, maxLength: number): string {
-  const value = data[key];
-  if (typeof value !== "string") {
-    throw new HttpsError("invalid-argument", `Please enter a valid ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}.`);
+  try {
+    return normalizeRequiredText(data[key], key, maxLength);
+  } catch (error) {
+    throw new HttpsError("invalid-argument", error instanceof Error ? error.message : `Please enter a valid ${key}.`);
   }
-  const trimmed = value.trim().replace(/\s+/g, " ");
-  if (trimmed.length < 2 || trimmed.length > maxLength) {
-    throw new HttpsError("invalid-argument", `Please enter a valid ${key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}.`);
-  }
-  return trimmed;
 }
 
 /**
@@ -143,14 +142,11 @@ function requiredText(data: Record<string, unknown>, key: string, maxLength: num
  * @return {string} The normalized email.
  */
 function validateEmail(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new HttpsError("invalid-argument", "Please enter a valid email address.");
+  try {
+    return normalizeEmailAddress(value);
+  } catch (error) {
+    throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Please enter a valid email address.");
   }
-  const email = value.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new HttpsError("invalid-argument", "Please enter a valid email address.");
-  }
-  return email;
 }
 
 /**
@@ -159,15 +155,11 @@ function validateEmail(value: unknown): string {
  * @return {string} The validated phone.
  */
 function validatePhone(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new HttpsError("invalid-argument", "Please enter a valid phone number.");
+  try {
+    return normalizePhoneNumber(value);
+  } catch (error) {
+    throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Please enter a valid phone number.");
   }
-  const phone = value.trim();
-  const digitCount = phone.replace(/\D/g, "").length;
-  if (!/^[+0-9() .-]{7,24}$/.test(phone) || digitCount < 7 || digitCount > 15) {
-    throw new HttpsError("invalid-argument", "Please enter a valid phone number.");
-  }
-  return phone;
 }
 
 /**
@@ -383,6 +375,204 @@ export const registerEvent = onCall({
     currency: paymentCurrency,
     amount: paymentAmount,
   };
+});
+
+/** Thrown inside the group transaction when a reference is already taken. */
+class GroupReferenceTaken extends Error {}
+
+/*
+ * Registers a group of 5 to 50 participants in one submission.
+ *
+ * Everything about the money is decided here, from the stored tiers: the
+ * payload's own idea of a subtotal, a discount or a total is never read. The
+ * group document and one registration per participant are written in a single
+ * transaction, so a group is never half-saved.
+ *
+ * A repeat of the same submissionId returns the original group instead of
+ * creating a second one, which is what makes a double-click or a retry safe.
+ */
+export const registerEventGroup = onCall({
+  secrets: [turnstileSecret],
+  timeoutSeconds: 60,
+}, async (request) => {
+  if (typeof request.data !== "object" || request.data === null || Array.isArray(request.data)) {
+    throw new HttpsError("invalid-argument", "The group registration details are invalid.");
+  }
+  const data = request.data as Record<string, unknown>;
+
+  let group: ReturnType<typeof normalizeGroupRegistration>;
+  try {
+    group = normalizeGroupRegistration(data);
+  } catch (error) {
+    if (error instanceof GroupRegistrationError) {
+      // The field faults travel in details so the form can mark each cell.
+      throw new HttpsError("invalid-argument", error.message, {fieldErrors: error.errors});
+    }
+    throw new HttpsError("invalid-argument", "The group registration details are invalid.");
+  }
+
+  if (Date.now() >= registrationClosesAt) {
+    throw new HttpsError("failed-precondition", "Registration closed on January 5, 2027.");
+  }
+
+  const isDevMode = process.env.FUNCTIONS_EMULATOR === "true" || process.env.NODE_ENV === "development";
+  if (!isDevMode) {
+    const token = data.turnstileToken;
+    if (typeof token !== "string" || token.length === 0 || token.length > 2048) {
+      throw new HttpsError("failed-precondition", "Complete the spam protection check before submitting.");
+    }
+    const secret = turnstileSecret.value() || "";
+    if (!secret) {
+      throw new HttpsError("unavailable", "Spam protection is not configured. Please try again later.");
+    }
+    const originHeader = request.rawRequest.headers.origin;
+    await verifyTurnstile(token, secret, "event_registration", typeof originHeader === "string" ? originHeader : undefined);
+  }
+
+  const submissionRef = db.collection("raceGroupSubmissions").doc(group.submissionId);
+
+  /*
+   * The reference is short enough to read down a phone, which means it is
+   * also short enough to collide. A guard document reserves it inside the
+   * transaction; if it is taken, the whole attempt is retried with a new one
+   * rather than quietly reusing someone else's reference.
+   */
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const groupReference = `MFM-G-${randomInt(1000, 10000)}`;
+    const referenceRef = db.collection("raceGroupReferences").doc(groupReference);
+    const groupRef = db.collection("raceGroups").doc();
+
+    try {
+      return await db.runTransaction(async (transaction) => {
+        const [submissionSnapshot, referenceSnapshot] = await Promise.all([
+          transaction.get(submissionRef),
+          transaction.get(referenceRef),
+        ]);
+
+        // A replay of the same submission returns the group it already made.
+        if (submissionSnapshot.exists) {
+          const existing = submissionSnapshot.data() || {};
+          return {
+            groupId: String(existing.groupId || ""),
+            groupReference: String(existing.groupReference || ""),
+            participantCount: Number(existing.participantCount || 0),
+            subtotal: Number(existing.subtotal || 0),
+            discount: Number(existing.discount || 0),
+            total: Number(existing.total || 0),
+            currency: String(existing.currency || ""),
+            paymentMethod: String(existing.paymentMethod || ""),
+            paymentStatus: "pending" as const,
+            duplicateSubmission: true,
+          };
+        }
+        if (referenceSnapshot.exists) throw new GroupReferenceTaken();
+
+        transaction.create(groupRef, {
+          eventSlug,
+          submittedAt: FieldValue.serverTimestamp(),
+          groupReference,
+          groupName: group.groupName,
+          contactName: group.contactName,
+          contactEmail: group.contactEmail,
+          contactPhone: group.contactPhone,
+          contactIsRunning: group.contactIsRunning,
+          participantCount: group.participants.length,
+          subtotal: group.subtotal,
+          discount: group.discount,
+          total: group.total,
+          currency: group.currency,
+          paymentMethod: group.paymentMethod,
+          paymentStatus: "pending",
+          paymentProvider: null,
+          paidAt: null,
+          registrationStatus: "active",
+          submissionId: group.submissionId,
+          privacyNoticeAcceptedAt: FieldValue.serverTimestamp(),
+          privacyNoticeVersion,
+          permissionConfirmedAt: FieldValue.serverTimestamp(),
+          guardianConsentConfirmed: group.participants.some((entry) => entry.participantIsMinor),
+          futureEventUpdates: group.futureEventUpdates,
+        });
+
+        group.participants.forEach((participant, index) => {
+          const memberRef = db.collection("eventRegistrations").doc();
+          const tierPricing = getRaceTierPricing(participant.registrationTier);
+          transaction.create(memberRef, {
+            eventSlug,
+            submittedAt: FieldValue.serverTimestamp(),
+            participantName: participant.participantName,
+            participantAge: participant.participantAge,
+            gender: participant.gender,
+            participantIsMinor: participant.participantIsMinor,
+            raceCategory: participant.raceCategory,
+            registrationTier: participant.registrationTier,
+            beneficiarySchoolName: null,
+            schoolRepresentativeName: null,
+            schoolRepresentativeEmail: null,
+            schoolRepresentativePhone: null,
+            guardianName: null,
+            guardianRelationship: null,
+            guardianAuthorized: participant.participantIsMinor,
+            // A row may carry its own details; otherwise the contact's stand.
+            contactEmail: participant.contactEmail ?? group.contactEmail,
+            contactPhone: participant.contactPhone ?? group.contactPhone,
+            privacyNoticeAcceptedAt: FieldValue.serverTimestamp(),
+            privacyNoticeVersion,
+            futureEventUpdates: false,
+            feeKes: tierPricing?.kes ?? 0,
+            // The discounted share. Every share together equals the group total.
+            currency: group.currency,
+            amount: group.shares[index],
+            paymentStatus: "pending",
+            paymentReference: `WF${randomBytes(5).toString("hex").toUpperCase()}`,
+            paymentMethod: group.paymentMethod,
+            paymentProvider: null,
+            paidAt: null,
+            groupId: groupRef.id,
+            groupReference,
+            groupMemberIndex: index,
+            memberStatus: "active",
+          });
+        });
+
+        transaction.create(referenceRef, {
+          groupId: groupRef.id,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        transaction.create(submissionRef, {
+          groupId: groupRef.id,
+          groupReference,
+          participantCount: group.participants.length,
+          subtotal: group.subtotal,
+          discount: group.discount,
+          total: group.total,
+          currency: group.currency,
+          paymentMethod: group.paymentMethod,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          groupId: groupRef.id,
+          groupReference,
+          participantCount: group.participants.length,
+          subtotal: group.subtotal,
+          discount: group.discount,
+          total: group.total,
+          currency: group.currency,
+          paymentMethod: group.paymentMethod,
+          paymentStatus: "pending" as const,
+          duplicateSubmission: false,
+        };
+      });
+    } catch (error) {
+      if (error instanceof GroupReferenceTaken) continue;
+      if (error instanceof HttpsError) throw error;
+      console.error("Group registration failed", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("internal", "The group could not be registered. Please try again.");
+    }
+  }
+
+  throw new HttpsError("unavailable", "The group could not be given a reference. Please try again.");
 });
 
 // A donor reports an M-Pesa Paybill payment. It is stored as pending and only counts as received once staff verify it.
