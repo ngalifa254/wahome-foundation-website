@@ -96,7 +96,7 @@ test("every refusal tells the buyer no money moved", () => {
 
 /*
  * The rest drives the real capturePayPalOrder with a hand-written fetch,
- * so these hold whether or not the local fake PayPal exists.
+ * so they exercise the real capture path with no PayPal network.
  */
 const CREDENTIALS = {
   clientId: "test-client",

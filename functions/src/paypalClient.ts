@@ -1,41 +1,7 @@
-import {fakePayPalAllowed} from "./fakePayPalGuard.js";
-import {createFakePayPalFetch} from "./fakePayPal.js";
-import {createFirestoreStore} from "./fakePayPalStore.js";
 import {
   describePayPalCaptureFailure,
   PayPalCaptureRefused,
 } from "./paypalCaptureIssues.js";
-
-/*
- * Which fetch the PayPal calls go through.
- *
- * This is the single seam where the real PayPal is swapped for the
- * local fake, so everything built on top of it — order creation,
- * capture, amount and currency verification, reconciliation, the
- * webhook and the confirmation transactions — is the same code on
- * both sides and is never bypassed.
- *
- * An explicitly injected fetch always wins, because that is how the
- * existing tests supply their own mocks.
- */
-let fakeFetch: typeof fetch | null = null;
-
-/**
- * Picks the fetch implementation for a PayPal call.
- *
- * @param {Function} injected A caller-supplied fetch, or undefined.
- * @param {string} mode The configured PAYPAL_MODE.
- * @return {Function} The implementation to use.
- */
-function resolveFetch(
-  injected: typeof fetch | undefined,
-  mode: string | undefined,
-): typeof fetch {
-  if (injected) return injected;
-  if (!fakePayPalAllowed(process.env, mode)) return fetch;
-  if (!fakeFetch) fakeFetch = createFakePayPalFetch(createFirestoreStore());
-  return fakeFetch;
-}
 
 export interface PayPalOrderInput {
   clientId: string;
@@ -179,7 +145,7 @@ export async function createPayPalOrder(
   input: PayPalOrderInput,
   mode: string | undefined = "sandbox",
 ): Promise<PayPalOrderResult> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const response = await fetchImpl(`${baseUrl}/v2/checkout/orders`, {
@@ -241,7 +207,7 @@ export async function capturePayPalOrder(
     diagnostics: PayPalCaptureVerificationDiagnostics,
   ) => void,
 ): Promise<PayPalOrderResult | null> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   let response = await fetchImpl(
@@ -352,7 +318,7 @@ export async function getPayPalCapture(
   captureId: string,
   mode: string | undefined = "sandbox",
 ): Promise<PayPalCaptureDetails> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const response = await fetchImpl(
@@ -391,7 +357,7 @@ export async function getPayPalOrder(
   orderId: string,
   mode: string | undefined = "sandbox",
 ): Promise<PayPalOrderResult> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const response = await fetchImpl(
@@ -428,7 +394,7 @@ export async function findPayPalCaptureIdByOrderId(
   orderId: string,
   mode: string | undefined = "sandbox",
 ): Promise<string> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const end = new Date();
@@ -496,7 +462,7 @@ export async function ensurePayPalCaptureWebhook(
   webhookUrl: string,
   mode: string | undefined = "sandbox",
 ): Promise<string> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const listResponse = await fetchImpl(`${baseUrl}/v1/notifications/webhooks`, {
@@ -558,7 +524,7 @@ export async function verifyPayPalWebhook(
   event: PayPalWebhookEvent,
   mode: string | undefined = "sandbox",
 ): Promise<boolean> {
-  const fetchImpl = resolveFetch(input.fetchImpl, mode);
+  const fetchImpl = input.fetchImpl ?? fetch;
   const baseUrl = paypalBaseUrl(mode);
   const accessToken = await getAccessToken(input, baseUrl, fetchImpl);
   const response = await fetchImpl(

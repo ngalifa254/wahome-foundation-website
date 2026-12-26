@@ -16,11 +16,6 @@ import {priceGroup} from "./raceGroupPricing.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
-// Local-only fake PayPal. Inert unless the emulator is running and the
-// machine has opted in; see fakePayPalGuard for the three conditions.
-import {fakePayPalRefusal} from "./fakePayPalGuard.js";
-import {FAKE_PAYPAL_OUTCOMES, type FakePayPalOutcome} from "./fakePayPal.js";
-import {createFirestoreStore} from "./fakePayPalStore.js";
 import {PayPalCaptureRefused} from "./paypalCaptureIssues.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
 import {createRaceOrderForRegistration, expectedRaceCaptureUsd, formatRaceUsdPrice, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
@@ -3478,54 +3473,3 @@ export const getAdminReport = onCall(async (request) => {
   });
 });
 
-/*
- * The fake PayPal checkout window's only server call, for local testing.
- *
- * The buyer presses a button in that window and this records what the
- * fake PayPal should then do with the order. Nothing here confirms a
- * registration, moves money or touches a real record: our own capture,
- * verification and confirmation code does all of that afterwards,
- * unchanged, exactly as it would against real PayPal.
- *
- * Refused outright unless the fake is allowed. See fakePayPalGuard.
- */
-export const fakePayPalDecide = onCall(async (request) => {
-  const refusal = fakePayPalRefusal(process.env, paypalMode.value());
-  if (refusal) throw new HttpsError("failed-precondition", refusal);
-
-  const data = request.data as Record<string, unknown> | null;
-  const orderId = typeof data?.orderId === "string" ? data.orderId.trim() : "";
-  if (!orderId) {
-    throw new HttpsError("invalid-argument", "An order id is required.");
-  }
-
-  const store = createFirestoreStore();
-  const order = await store.read(orderId);
-  if (!order) {
-    throw new HttpsError("not-found", "No fake PayPal order with that id.");
-  }
-
-  const outcome = data?.outcome;
-  if (outcome !== undefined) {
-    if (typeof outcome !== "string" ||
-      !FAKE_PAYPAL_OUTCOMES.includes(outcome as FakePayPalOutcome)) {
-      throw new HttpsError(
-        "invalid-argument",
-        `Outcome must be one of: ${FAKE_PAYPAL_OUTCOMES.join(", ")}.`,
-      );
-    }
-    order.outcome = outcome as FakePayPalOutcome;
-    await store.write(order);
-  }
-
-  // Only what the window needs to show. No participant or contact data
-  // crosses this boundary, as with every other public payment callable.
-  return {
-    orderId: order.id,
-    amount: order.amount,
-    currency: order.currency,
-    description: order.description,
-    status: order.status,
-    outcome: order.outcome,
-  };
-});
