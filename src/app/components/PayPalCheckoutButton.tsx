@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type RefObject} from "react";
+import FakePayPalWindow from "./FakePayPalWindow";
 
 interface PayPalButtonData {
   orderID: string;
@@ -66,12 +67,20 @@ export default function PayPalCheckoutButton({
   const pendingAutoScrollRef = useRef(false);
   const autoScrollTimeoutRef = useRef<number | null>(null);
   const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID;
+  /*
+   * The local fake stands in for PayPal's hosted window. import.meta.env.DEV
+   * is false in every production build, so this branch is not merely unused
+   * there — it is compiled out, and the fake window never ships.
+   */
+  const useFakePayPal = import.meta.env.DEV &&
+    import.meta.env.VITE_FAKE_PAYPAL === "enabled";
 
   useEffect(() => {
     callbacksRef.current = {createOrder, onApprove, onError};
   }, [createOrder, onApprove, onError]);
 
   useEffect(() => {
+    if (useFakePayPal) return;
     if (!clientId || !containerRef.current) {
       setLoading(false);
       return;
@@ -153,8 +162,11 @@ export default function PayPalCheckoutButton({
       autoScrollTimeoutRef.current = null;
       container.innerHTML = "";
     };
-  }, [clientId, scrollContainerRef]);
+  }, [clientId, scrollContainerRef, useFakePayPal]);
 
+  if (useFakePayPal) {
+    return <FakePayPalWindow createOrder={createOrder} onApprove={onApprove} onError={onError} />;
+  }
   if (!clientId) return <p className="text-sm text-red-700">PayPal checkout is not configured yet.</p>;
   return <div aria-busy={processing}>
     {loading && <p className="mb-2 text-center text-xs text-slate-500">Loading secure PayPal checkout…</p>}

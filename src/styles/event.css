@@ -282,3 +282,30 @@
 @media (max-width: 640px) {
   .run-confirmation-page { padding-block: 20px 44px; }
 }
+
+/*
+ * The fake PayPal checkout window, local testing only.
+ *
+ * Loud hazard striping on purpose. This never reaches a production
+ * build, but while it is on screen nobody should be in any doubt that
+ * the payment in front of them is not real.
+ */
+.fake-paypal { margin: 10px 0 0; border: 3px dashed #b45309; border-radius: 10px; background: repeating-linear-gradient(135deg, #fffbeb, #fffbeb 14px, #fef3c7 14px, #fef3c7 28px); padding: 14px; }
+.fake-paypal-banner { margin: 0 0 8px; color: #7c2d12; font-size: 13px; font-weight: 800; letter-spacing: .08em; text-align: center; text-transform: uppercase; }
+.fake-paypal-note { margin: 0 0 10px; color: #7c2d12; font-size: var(--type-small); line-height: 1.5; }
+.fake-paypal-result { margin: 0 0 10px; border-radius: 8px; background: #fff; padding: 9px 11px; color: #7c2d12; font-size: var(--type-small); line-height: 1.55; }
+.fake-paypal-order { display: grid; gap: 4px; margin: 0 0 10px; border-radius: 8px; background: #fff; padding: 9px 11px; }
+.fake-paypal-order > div { display: flex; justify-content: space-between; gap: 12px; font-size: var(--type-small); }
+.fake-paypal-order dt { margin: 0; color: #92400e; }
+.fake-paypal-order dd { margin: 0; color: var(--ink); font-weight: 700; word-break: break-all; text-align: right; }
+.fake-paypal-open { width: 100%; border: 2px solid #b45309; border-radius: 8px; background: #fff; padding: 11px 14px; color: #7c2d12; font: inherit; font-weight: 700; cursor: pointer; }
+.fake-paypal-open:hover:not(:disabled) { background: #fef3c7; }
+.fake-paypal-choices { display: grid; gap: 7px; }
+.fake-paypal-choice { display: grid; gap: 2px; border: 2px solid #b45309; border-radius: 8px; background: #fff; padding: 9px 11px; font: inherit; text-align: left; cursor: pointer; }
+.fake-paypal-choice:hover:not(:disabled) { background: #fffbeb; }
+.fake-paypal-choice:disabled { opacity: .55; cursor: not-allowed; }
+.fake-paypal-choice[data-tone="pay"] { border-color: #15803d; }
+.fake-paypal-choice[data-tone="bad"] { border-color: #b91c1c; }
+.fake-paypal-choice[data-tone="quiet"] { border-color: #94a3b8; }
+.fake-paypal-choice-label { color: var(--ink); font-size: var(--type-small); font-weight: 700; }
+.fake-paypal-choice-hint { color: var(--quiet); font-size: 12px; line-height: 1.45; }
