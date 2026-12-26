@@ -76,6 +76,21 @@ export interface NormalizedGroupRegistration {
   discount: number;
   total: number;
   shares: number[];
+  /*
+   * Both rails are priced up front and stored together. A group that later
+   * moves from PayPal to M-Pesa then has a server-computed shilling total
+   * waiting for it, rather than one worked out at the moment of the switch.
+   */
+  pricingKes: GroupRailPricing;
+  pricingUsd: GroupRailPricing;
+}
+
+/** One rail's figures for a group. */
+export interface GroupRailPricing {
+  subtotal: number;
+  discount: number;
+  total: number;
+  shares: number[];
 }
 
 /**
@@ -330,10 +345,10 @@ export function normalizeGroupRegistration(
 
   const paymentMethod = requestedMethod as "mpesa" | "paypal";
   const currency: GroupCurrency = paymentMethod === "paypal" ? "USD" : "KES";
-  const priced = priceGroup(
-    participants.map((entry) => entry.registrationTier),
-    currency,
-  );
+  const tiers = participants.map((entry) => entry.registrationTier);
+  const pricingKes = priceGroup(tiers, "KES");
+  const pricingUsd = priceGroup(tiers, "USD");
+  const priced = currency === "USD" ? pricingUsd : pricingKes;
 
   return {
     submissionId,
@@ -350,5 +365,17 @@ export function normalizeGroupRegistration(
     discount: priced.discount,
     total: priced.total,
     shares: priced.shares,
+    pricingKes: {
+      subtotal: pricingKes.subtotal,
+      discount: pricingKes.discount,
+      total: pricingKes.total,
+      shares: pricingKes.shares,
+    },
+    pricingUsd: {
+      subtotal: pricingUsd.subtotal,
+      discount: pricingUsd.discount,
+      total: pricingUsd.total,
+      shares: pricingUsd.shares,
+    },
   };
 }

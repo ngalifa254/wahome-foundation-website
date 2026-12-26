@@ -9,11 +9,13 @@ import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
 import {ALLOWED_RACE_CATEGORIES, normalizeEmailAddress, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
 import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
+import {composeGroupConfirmationEmail, FOUNDATION_CONTACT_EMAIL} from "./raceGroupEmail.js";
+import {checkOrderUsable, reconciliationFields} from "./racePaymentGuards.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
 import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow} from "./adminTeam.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
-import {createRaceOrderForRegistration, expectedRaceCaptureUsd, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {createRaceOrderForRegistration, expectedRaceCaptureUsd, formatRaceUsdPrice, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
@@ -21,6 +23,11 @@ const turnstileSecret = defineSecret("TURNSTILE_SECRET_KEY");
 const paypalClientId = defineSecret("PAYPAL_CLIENT_ID");
 const paypalClientSecret = defineSecret("PAYPAL_CLIENT_SECRET");
 const paypalMode = defineString("PAYPAL_MODE", {default: "sandbox"});
+// Group confirmation emails are off unless this is set to exactly "true".
+const groupConfirmationEmail = defineString("GROUP_CONFIRMATION_EMAIL_ENABLED", {default: "false"});
+// The Paybill numbers the site shows. Same account for every payer.
+const MPESA_PAYBILL_BUSINESS_NUMBER = "247247";
+const MPESA_PAYBILL_ACCOUNT_NUMBER = "208617";
 const eventSlug = "miles-for-minds-2027";
 const privacyNoticeVersion = "miles-for-minds-2027-v1";
 const registrationClosesAt = Date.parse("2027-01-06T00:00:00+03:00");
@@ -481,6 +488,17 @@ export const registerEventGroup = onCall({
           discount: group.discount,
           total: group.total,
           currency: group.currency,
+          /*
+           * Both rails, so a group that moves between M-Pesa and PayPal has a
+           * server-computed total waiting rather than one derived on the spot.
+           * Every write that changes the membership rewrites both.
+           */
+          subtotalKes: group.pricingKes.subtotal,
+          discountKes: group.pricingKes.discount,
+          totalKes: group.pricingKes.total,
+          subtotalUsd: group.pricingUsd.subtotal,
+          discountUsd: group.pricingUsd.discount,
+          totalUsd: group.pricingUsd.total,
           paymentMethod: group.paymentMethod,
           paymentStatus: "pending",
           paymentProvider: null,
@@ -523,6 +541,8 @@ export const registerEventGroup = onCall({
             // The discounted share. Every share together equals the group total.
             currency: group.currency,
             amount: group.shares[index],
+            shareKes: group.pricingKes.shares[index],
+            shareUsd: group.pricingUsd.shares[index],
             paymentStatus: "pending",
             paymentReference: `WF${randomBytes(5).toString("hex").toUpperCase()}`,
             paymentMethod: group.paymentMethod,
@@ -877,6 +897,76 @@ export const reconcileRacePayPalCapture = onCall({
 }, async (request) => {
   await requirePaymentAdmin(request.auth?.uid);
   const data = request.data as Record<string, unknown> | null;
+
+  // A group is reconciled as one unit, against its own discounted total.
+  const reconcilingGroupId = readGroupId(data);
+  if (reconcilingGroupId) {
+    const groupCaptureId = typeof data?.captureId === "string" ? data.captureId.trim() : "";
+    if (groupCaptureId && !/^[A-Z0-9]{10,24}$/i.test(groupCaptureId)) {
+      throw new HttpsError("invalid-argument", "The PayPal capture reference is invalid.");
+    }
+    const {groupRef, group} = await loadRaceGroup(reconcilingGroupId);
+    if (group.paymentStatus === "verified") {
+      return {paymentStatus: "verified" as const, paymentReceipt: group.paymentReceipt || groupCaptureId};
+    }
+    const groupUsd = typeof group.totalUsd === "number" ? group.totalUsd : 0;
+    const groupOrderId = typeof group.paypalOrderId === "string" ? group.paypalOrderId : "";
+    let resolvedGroupCapture = groupCaptureId;
+    if (!resolvedGroupCapture) {
+      if (!groupOrderId) throw new HttpsError("failed-precondition", "This group has no saved PayPal order to search automatically.");
+      try {
+        resolvedGroupCapture = await findPayPalCaptureIdByOrderId({
+          clientId: paypalClientId.value(),
+          clientSecret: paypalClientSecret.value(),
+          amount: formatRaceUsdPrice(groupUsd),
+          currency: donationCurrency,
+          reference: reconcilingGroupId,
+          description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+        }, groupOrderId, paypalMode.value());
+      } catch (error) {
+        console.error("PayPal group transaction search failed", error instanceof Error ? error.message : "unknown error");
+        throw new HttpsError("unavailable", error instanceof Error ? error.message : "PayPal could not find this group payment automatically. Try again later.");
+      }
+    }
+    let groupCapture;
+    try {
+      groupCapture = await getPayPalCapture({
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+        amount: formatRaceUsdPrice(groupUsd),
+        currency: donationCurrency,
+        reference: reconcilingGroupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+      }, resolvedGroupCapture, paypalMode.value());
+    } catch (error) {
+      console.error("PayPal group capture lookup failed", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal could not confirm this group capture right now. Please try again.");
+    }
+    const capturedGroupValue = Number(groupCapture?.amount?.value);
+    if (!groupCapture || groupCapture.status !== "COMPLETED" ||
+      groupCapture.amount?.currency_code !== "USD" ||
+      capturedGroupValue.toFixed(2) !== formatRaceUsdPrice(groupUsd)) {
+      await flagGroupForReconciliation(groupRef, resolvedGroupCapture, "The capture does not match this group's total.", Number.isFinite(capturedGroupValue) ? capturedGroupValue : undefined, groupCapture?.amount?.currency_code);
+      throw new HttpsError("failed-precondition", "This PayPal capture does not match the group total. It has been flagged for review.");
+    }
+    const reconciled = await confirmGroupPayment(groupRef, {
+      paymentMethod: "paypal",
+      paymentProvider: "paypal",
+      currency: "USD",
+      total: groupUsd,
+      amountPaid: capturedGroupValue,
+      paypalCaptureId: resolvedGroupCapture,
+      paymentReceipt: resolvedGroupCapture,
+      paymentReconciliationRequired: FieldValue.delete(),
+    }, {
+      paymentMethod: "paypal",
+      paymentProvider: "paypal",
+      paymentReceipt: resolvedGroupCapture,
+    });
+    if (!reconciled.alreadyVerified) await queueGroupConfirmationEmail(groupRef.id);
+    return {paymentStatus: "verified" as const, paymentReceipt: resolvedGroupCapture};
+  }
+
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   const captureId = typeof data?.captureId === "string" ? data.captureId.trim() : "";
   if (!registrationId || (captureId && !/^[A-Z0-9]{10,24}$/i.test(captureId))) {
@@ -1286,6 +1376,59 @@ export const paypalWebhook = onRequest({
       return;
     }
 
+    /*
+     * A group pays once for everyone, so a capture may belong to a group
+     * rather than a single registration. Groups are checked first, by the
+     * reference PayPal carries or by the saved order id.
+     */
+    let groupRef = referenceId ? db.collection("raceGroups").doc(referenceId) : null;
+    let groupData = groupRef ? (await groupRef.get()).data() : undefined;
+    if (!groupData && orderId) {
+      const groupMatches = await db.collection("raceGroups").where("paypalOrderId", "==", orderId).limit(2).get();
+      if (groupMatches.size === 1) {
+        groupRef = groupMatches.docs[0].ref;
+        groupData = groupMatches.docs[0].data();
+      }
+    }
+    if (groupRef && groupData?.eventSlug === eventSlug) {
+      if (groupData.paymentStatus === "verified") {
+        response.status(200).send("Group already confirmed");
+        return;
+      }
+      const groupUsd = typeof groupData.totalUsd === "number" ? groupData.totalUsd : 0;
+      const usable = checkOrderUsable(groupData, orderId || "", groupUsd);
+      const amountMatches = amount === formatRaceUsdPrice(groupUsd);
+      if (!usable.usable || !amountMatches) {
+        /*
+         * Money arrived for a total that is no longer current, or for a group
+         * that can no longer accept it. It is flagged, never ignored and never
+         * auto-confirmed.
+         */
+        await flagGroupForReconciliation(groupRef, captureId, usable.usable ?
+          "A capture arrived for an amount that does not match the group total." :
+          `A capture arrived but the order could not be used: ${usable.reason}.`,
+        Number(amount), "USD");
+        response.status(200).send("Group payment flagged for reconciliation");
+        return;
+      }
+      const confirmedByHook = await confirmGroupPayment(groupRef, {
+        paymentMethod: "paypal",
+        paymentProvider: "paypal",
+        currency: "USD",
+        total: groupUsd,
+        amountPaid: Number(amount),
+        paypalCaptureId: captureId,
+        paymentReceipt: captureId,
+      }, {
+        paymentMethod: "paypal",
+        paymentProvider: "paypal",
+        paymentReceipt: captureId,
+      });
+      if (!confirmedByHook.alreadyVerified) await queueGroupConfirmationEmail(groupRef.id);
+      response.status(200).send("Group registration updated");
+      return;
+    }
+
     docRef = referenceId ? db.collection("eventRegistrations").doc(referenceId) : null;
     docData = docRef ? (await docRef.get()).data() : undefined;
     if (!docData && orderId) {
@@ -1334,11 +1477,248 @@ export const paypalWebhook = onRequest({
   }
 });
 
+/**
+ * Whether group confirmation emails may be queued at all.
+ *
+ * Off unless it is explicitly turned on. While it is off nothing whatsoever
+ * is written to the mail collection, and confirmationEmailQueuedAt is left
+ * absent, so a group never reads as having been emailed when it was not.
+ * @return {boolean} True only when the setting is exactly "true".
+ */
+function groupEmailEnabled(): boolean {
+  return groupConfirmationEmail.value().trim().toLowerCase() === "true";
+}
+
+/**
+ * Queues the group's one confirmation email, if the setting allows it.
+ *
+ * Writes the mail document and the sentinel together, so the sentinel can
+ * never claim an email that was not queued. A group already carrying the
+ * sentinel is left alone, which is what keeps a capture and a webhook from
+ * producing two emails.
+ * @param {string} groupId The group document id.
+ */
+async function queueGroupConfirmationEmail(groupId: string): Promise<void> {
+  if (!groupEmailEnabled()) return;
+  try {
+    const groupRef = db.collection("raceGroups").doc(groupId);
+    const [groupSnapshot, memberSnapshot] = await Promise.all([
+      groupRef.get(),
+      db.collection("eventRegistrations").where("groupId", "==", groupId).get(),
+    ]);
+    const group = groupSnapshot.data();
+    if (!group || group.confirmationEmailQueuedAt) return;
+    const participants = memberSnapshot.docs
+      .filter((document) => liveGroupMember(document.data()))
+      .sort((left, right) => Number(left.data().groupMemberIndex ?? 0) - Number(right.data().groupMemberIndex ?? 0))
+      .map((document) => {
+        const member = document.data();
+        return {
+          name: String(member.participantName || ""),
+          category: String(member.raceCategory || ""),
+          tier: String(member.registrationTier || ""),
+        };
+      });
+    const message = composeGroupConfirmationEmail({
+      groupReference: String(group.groupReference || ""),
+      groupName: typeof group.groupName === "string" ? group.groupName : null,
+      contactName: String(group.contactName || ""),
+      participants,
+      subtotal: Number(group.subtotal || 0),
+      discount: Number(group.discount || 0),
+      total: Number(group.total || 0),
+      currency: String(group.currency || "KES"),
+      paymentStatus: group.paymentStatus === "verified" ? "verified" : "pending",
+      paymentMethod: String(group.paymentMethod || "mpesa"),
+      paybillBusinessNumber: MPESA_PAYBILL_BUSINESS_NUMBER,
+      paybillAccountNumber: MPESA_PAYBILL_ACCOUNT_NUMBER,
+    });
+    await db.collection("mail").add({
+      to: [String(group.contactEmail || "")],
+      replyTo: FOUNDATION_CONTACT_EMAIL,
+      message: {subject: message.subject, text: message.text, html: message.html},
+      groupId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await groupRef.update({confirmationEmailQueuedAt: FieldValue.serverTimestamp()});
+  } catch (error) {
+    // A failed email must not undo a confirmed payment.
+    console.error("Group confirmation email could not be queued", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+/**
+ * Loads a race group by its document id.
+ *
+ * Only the 20-character document id opens a group. The short MFM-G reference
+ * is a label for people, never a key: a four-digit label would be trivial to
+ * walk through, so nothing public accepts one.
+ * @param {string} groupId The group document id.
+ * @return {Promise<object>} The group reference and its data.
+ */
+async function loadRaceGroup(groupId: string) {
+  if (!groupId) throw new HttpsError("invalid-argument", "The group reference is invalid.");
+  const groupRef = db.collection("raceGroups").doc(groupId);
+  const snapshot = await groupRef.get();
+  const group = snapshot.data();
+  if (!snapshot.exists || !group || group.eventSlug !== eventSlug) {
+    throw new HttpsError("not-found", "We could not find this group registration.");
+  }
+  return {groupRef, group};
+}
+
+/**
+ * Reads the group id from a callable payload, if it carries one.
+ * @param {unknown} raw The request data.
+ * @return {string} The trimmed group id, or an empty string.
+ */
+function readGroupId(raw: unknown): string {
+  const data = raw as Record<string, unknown> | null;
+  return typeof data?.groupId === "string" ? data.groupId.trim() : "";
+}
+
+/**
+ * The live members of a group: everyone not withdrawn and not cancelled.
+ * @param {object} member The stored registration fields.
+ * @return {boolean} True when the member still counts.
+ */
+const liveGroupMember = (member: FirebaseFirestore.DocumentData): boolean =>
+  member.memberStatus !== "withdrawn" && member.registrationStatus !== "cancelled";
+
+/**
+ * Marks a whole group paid, in one transaction, exactly once.
+ *
+ * Returns without writing if the group is already verified, so a capture and
+ * a webhook both arriving produce one confirmation and one email rather than
+ * two. Withdrawn members are skipped: a member withdrawn before payment is
+ * part of neither the head count nor the money.
+ * @param {DocumentReference} groupRef The group document.
+ * @param {object} payment The payment fields to stamp on the group.
+ * @param {object} memberPayment The fields to stamp on each live member.
+ * @return {Promise<object>} Whether this call was the one that confirmed it.
+ */
+async function confirmGroupPayment(
+  groupRef: DocumentReference,
+  payment: Record<string, unknown>,
+  memberPayment: Record<string, unknown>,
+): Promise<{alreadyVerified: boolean; memberCount: number}> {
+  const membersQuery = db.collection("eventRegistrations").where("groupId", "==", groupRef.id);
+  return db.runTransaction(async (transaction) => {
+    const [groupSnapshot, memberSnapshot] = await Promise.all([
+      transaction.get(groupRef),
+      transaction.get(membersQuery),
+    ]);
+    const group = groupSnapshot.data();
+    if (!groupSnapshot.exists || !group) {
+      throw new HttpsError("not-found", "We could not find this group registration.");
+    }
+    if (group.paymentStatus === "verified") {
+      return {alreadyVerified: true, memberCount: Number(group.participantCount || 0)};
+    }
+    const live = memberSnapshot.docs.filter((document) => liveGroupMember(document.data()));
+    transaction.update(groupRef, {
+      ...payment,
+      paymentStatus: "verified",
+      paidAt: FieldValue.serverTimestamp(),
+      paymentError: FieldValue.delete(),
+    });
+    for (const member of live) {
+      transaction.update(member.ref, {
+        ...memberPayment,
+        paymentStatus: "verified",
+        paidAt: FieldValue.serverTimestamp(),
+        paymentError: FieldValue.delete(),
+      });
+    }
+    return {alreadyVerified: false, memberCount: live.length};
+  });
+}
+
+/**
+ * Records a payment that arrived for a group that could not accept it.
+ *
+ * An old total or a cancelled group. The money is never ignored and never
+ * auto-confirmed: it is flagged so staff can reconcile it by hand.
+ * @param {DocumentReference} groupRef The group document.
+ * @param {string} captureId The capture PayPal reported.
+ * @param {string} reason Why it could not be applied.
+ * @param {number} [amount] The amount captured.
+ * @param {string} [currency] The currency captured.
+ */
+async function flagGroupForReconciliation(
+  groupRef: DocumentReference,
+  captureId: string,
+  reason: string,
+  amount?: number,
+  currency?: string,
+): Promise<void> {
+  await groupRef.update({
+    ...reconciliationFields(captureId, reason, amount, currency),
+    paymentReconciliationAt: FieldValue.serverTimestamp(),
+  });
+  console.error("Race group payment needs reconciliation", {groupId: groupRef.id, reason, captureId});
+}
+
 export const startRacePayPalOrder = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
   const data = request.data as Record<string, unknown> | null;
+
+  /*
+   * A group pays once for everyone, at its own discounted dollar total. The
+   * amount comes from the stored group, never from the browser.
+   */
+  const payingGroupId = readGroupId(data);
+  if (payingGroupId) {
+    const {groupRef, group} = await loadRaceGroup(payingGroupId);
+    if (group.registrationStatus === "cancelled") {
+      throw new HttpsError("failed-precondition", "This group has been cancelled.");
+    }
+    if (group.paymentStatus === "verified") {
+      throw new HttpsError("failed-precondition", "This group has already been paid.");
+    }
+    const groupUsd = typeof group.totalUsd === "number" ? group.totalUsd : 0;
+    if (groupUsd <= 0) {
+      throw new HttpsError("failed-precondition", "This group has no PayPal total.");
+    }
+    // A saved order is reused only while it is still for the current total.
+    if (
+      group.paymentProvider === "paypal" &&
+      typeof group.paypalOrderId === "string" && group.paypalOrderId &&
+      group.paypalOrderAmountUsd === groupUsd
+    ) {
+      return {orderId: group.paypalOrderId, amountUsd: groupUsd, paymentStatus: "pending" as const};
+    }
+    let createdGroupOrder;
+    try {
+      createdGroupOrder = await createPayPalOrder({
+        amount: formatRaceUsdPrice(groupUsd),
+        currency: "USD",
+        reference: payingGroupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+        requestId: `race-group-${payingGroupId}-${groupUsd}`,
+      }, paypalMode.value());
+    } catch (error) {
+      console.error("PayPal group order creation failed", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal checkout could not start right now. Please try again.");
+    }
+    await groupRef.update({
+      paymentProvider: "paypal",
+      paymentMethod: "paypal",
+      currency: "USD",
+      total: groupUsd,
+      subtotal: typeof group.subtotalUsd === "number" ? group.subtotalUsd : group.subtotal,
+      discount: typeof group.discountUsd === "number" ? group.discountUsd : group.discount,
+      paypalOrderId: createdGroupOrder.id,
+      paypalOrderAmountUsd: groupUsd,
+      paymentError: FieldValue.delete(),
+    });
+    return {orderId: createdGroupOrder.id, amountUsd: groupUsd, paymentStatus: "pending" as const};
+  }
+
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The registration reference is invalid.");
   const registrationRef = db.collection("eventRegistrations").doc(registrationId);
@@ -1346,6 +1726,7 @@ export const startRacePayPalOrder = onCall({
   const registration = snapshot.data();
   if (!snapshot.exists || registration?.eventSlug !== eventSlug) throw new HttpsError("not-found", "We could not find this race registration.");
   if (registration.paymentStatus === "verified") throw new HttpsError("failed-precondition", "This registration has already been paid.");
+  if (registration.groupId) throw new HttpsError("failed-precondition", "This entry is part of a group. The group pays once for everyone.");
   const pricing = getRaceTierPricing(registration.registrationTier);
   if (!pricing) {
     await registrationRef.update({paymentError: "This registration package is not eligible for PayPal checkout."});
@@ -1398,6 +1779,89 @@ export const captureRacePayPalOrder = onCall({
   timeoutSeconds: 30,
 }, async (request) => {
   const data = request.data as Record<string, unknown> | null;
+  const capturingGroupId = readGroupId(data);
+  if (capturingGroupId) {
+    const groupOrderId = typeof data?.orderId === "string" ? data.orderId.trim() : "";
+    if (!groupOrderId) throw new HttpsError("invalid-argument", "The PayPal group reference is invalid.");
+    const {groupRef, group} = await loadRaceGroup(capturingGroupId);
+    if (group.paymentStatus === "verified") {
+      return {paymentStatus: "verified" as const, paymentReceipt: group.paymentReceipt || groupOrderId, currency: "USD" as const, amount: Number(group.total || 0)};
+    }
+    const groupUsd = typeof group.totalUsd === "number" ? group.totalUsd : 0;
+
+    /*
+     * Refused before PayPal is asked to capture anything. Every refusal here
+     * happens while no money has moved, which is the only safe moment: once a
+     * capture exists, the payment has to be reconciled rather than rejected.
+     */
+    const usability = checkOrderUsable(group, groupOrderId, groupUsd);
+    if (!usability.usable) {
+      await groupRef.update({paymentError: usability.message ?? "This PayPal order can no longer be paid."});
+      throw new HttpsError("failed-precondition", usability.message ?? "This PayPal order can no longer be paid.");
+    }
+
+    const expectedGroupUsd = formatRaceUsdPrice(groupUsd);
+    let groupCapture;
+    try {
+      const capturedOrder = await capturePayPalOrder({
+        amount: expectedGroupUsd,
+        currency: "USD",
+        reference: capturingGroupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+      }, groupOrderId, paypalMode.value(), (diagnostics) => {
+        console.error("PayPal group capture verification mismatch", {
+          environment: paypalMode.value() === "live" ? "live" : "sandbox",
+          ...diagnostics,
+        });
+      });
+      groupCapture = capturedOrder?.purchase_units?.[0]?.payments?.captures?.[0];
+      if (groupCapture) {
+        groupCapture = {
+          ...groupCapture,
+          reference_id: capturedOrder?.purchase_units?.[0]?.reference_id,
+          payer_email: capturedOrder?.payer?.email_address,
+        };
+      }
+    } catch (error) {
+      console.error("PayPal group capture failed", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal could not confirm this group payment right now. Please try again.");
+    }
+
+    const capturedValue = Number(groupCapture?.amount?.value);
+    const amountMatches = capturedValue.toFixed(2) === expectedGroupUsd;
+    const currencyMatches = groupCapture?.amount?.currency_code === "USD";
+    if (!groupCapture || groupCapture.status !== "COMPLETED" || !amountMatches || !currencyMatches) {
+      /*
+       * Money may well have been taken here. It is never ignored: the group is
+       * flagged so staff reconcile it, rather than being auto-confirmed on a
+       * figure that does not match.
+       */
+      if (groupCapture?.id) {
+        await flagGroupForReconciliation(groupRef, groupCapture.id, "The captured amount or currency did not match the group total.", Number.isFinite(capturedValue) ? capturedValue : undefined, groupCapture?.amount?.currency_code);
+      }
+      throw new HttpsError("failed-precondition", "PayPal could not verify the group payment amount. The Foundation has been notified.");
+    }
+
+    const confirmed = await confirmGroupPayment(groupRef, {
+      paymentMethod: "paypal",
+      paymentProvider: "paypal",
+      currency: "USD",
+      total: groupUsd,
+      amountPaid: capturedValue,
+      paypalCaptureId: groupCapture.id || null,
+      payerEmail: typeof groupCapture.payer_email === "string" ? groupCapture.payer_email : null,
+      paymentReceipt: groupCapture.id || groupOrderId,
+    }, {
+      paymentMethod: "paypal",
+      paymentProvider: "paypal",
+      paymentReceipt: groupCapture.id || groupOrderId,
+    });
+    if (!confirmed.alreadyVerified) await queueGroupConfirmationEmail(groupRef.id);
+    return {paymentStatus: "verified" as const, paymentReceipt: groupCapture.id || groupOrderId, currency: "USD" as const, amount: capturedValue};
+  }
+
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   const orderId = typeof data?.orderId === "string" ? data.orderId.trim() : "";
   if (!registrationId || !orderId) throw new HttpsError("invalid-argument", "The PayPal registration reference is invalid.");
@@ -1481,6 +1945,19 @@ export const captureRacePayPalOrder = onCall({
 export const getRacePaymentStatus = onCall(async (request) => {
   await requirePaymentAdmin(request.auth?.uid);
   const data = request.data as Record<string, unknown> | null;
+  /*
+   * Status only, for a group as for an individual. No participant list, no
+   * contact details: nothing here needs them, and a payment status call is
+   * not the place to hand them out.
+   */
+  const statusGroupId = readGroupId(data);
+  if (statusGroupId) {
+    const {group} = await loadRaceGroup(statusGroupId);
+    return {
+      paymentStatus: group.paymentStatus || "pending",
+      paymentReceipt: group.paymentReceipt || null,
+    };
+  }
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The registration reference is invalid.");
   const registration = await db.collection("eventRegistrations").doc(registrationId).get();
@@ -1519,6 +1996,71 @@ export const switchRaceRegistrationToMpesa = onCall({
   await requirePaymentAdmin(request.auth?.uid);
   const adminUid = request.auth?.uid ?? "";
   const data = request.data as Record<string, unknown> | null;
+
+  /*
+   * A group moving to M-Pesa is re-priced in shillings on the server from its
+   * stored shilling total, never from anything the browser sends.
+   */
+  const switchingGroupId = readGroupId(data);
+  if (switchingGroupId) {
+    const {groupRef, group} = await loadRaceGroup(switchingGroupId);
+    if (group.paymentStatus === "verified") {
+      throw new HttpsError("failed-precondition", "This group is already paid. There is nothing to switch.");
+    }
+    const groupOrderId = typeof group.paypalOrderId === "string" ? group.paypalOrderId : "";
+    if (!groupOrderId) {
+      throw new HttpsError("failed-precondition", "This group has no PayPal order to release.");
+    }
+    const groupKes = typeof group.totalKes === "number" ? group.totalKes : 0;
+    if (groupKes <= 0) throw new HttpsError("failed-precondition", "This group has no M-Pesa total.");
+
+    let groupOrder;
+    try {
+      groupOrder = await getPayPalOrder({
+        clientId: paypalClientId.value(),
+        clientSecret: paypalClientSecret.value(),
+        amount: formatRaceUsdPrice(typeof group.paypalOrderAmountUsd === "number" ? group.paypalOrderAmountUsd : Number(group.totalUsd || 0)),
+        currency: donationCurrency,
+        reference: switchingGroupId,
+        description: `Miles for Minds Run 2027 group ${group.groupReference}`,
+      }, groupOrderId, paypalMode.value());
+    } catch (error) {
+      console.error("PayPal group order lookup failed", error instanceof Error ? error.message : "unknown error");
+      throw new HttpsError("unavailable", "PayPal could not confirm whether this order was paid, so nothing was changed. Try again, or use the PayPal reconciliation tools.");
+    }
+    if (paypalOrderHasPayment(groupOrder)) {
+      throw new HttpsError("failed-precondition", "This PayPal order has already taken a payment. Use the PayPal reconciliation tools to record it instead of switching to M-Pesa.");
+    }
+
+    const memberSnapshot = await db.collection("eventRegistrations").where("groupId", "==", switchingGroupId).get();
+    const batch = db.batch();
+    batch.update(groupRef, {
+      paymentMethod: "mpesa",
+      paymentProvider: "mpesa",
+      currency: "KES",
+      subtotal: typeof group.subtotalKes === "number" ? group.subtotalKes : group.subtotal,
+      discount: typeof group.discountKes === "number" ? group.discountKes : group.discount,
+      total: groupKes,
+      abandonedPaypalOrderId: groupOrderId,
+      paypalOrderId: FieldValue.delete(),
+      paypalOrderAmountUsd: FieldValue.delete(),
+      switchedToMpesaAt: FieldValue.serverTimestamp(),
+      switchedToMpesaBy: adminUid,
+      paymentError: FieldValue.delete(),
+    });
+    for (const member of memberSnapshot.docs) {
+      const memberData = member.data();
+      batch.update(member.ref, {
+        paymentMethod: "mpesa",
+        paymentProvider: "mpesa",
+        currency: "KES",
+        amount: typeof memberData.shareKes === "number" ? memberData.shareKes : memberData.amount ?? 0,
+      });
+    }
+    await batch.commit();
+    return {paymentMethod: "mpesa" as const, currency: "KES" as const, amount: groupKes};
+  }
+
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The race registration reference is invalid.");
 
