@@ -165,8 +165,14 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
  * paid, so "confirmed" here can only follow a capture it verified.
  */
 function RegistrationOutcome({ confirmation, onDone }: { confirmation: RegistrationConfirmation; onDone: () => void }) {
+  /*
+   * An M-Pesa entry is saved but not paid, and the heading says so rather
+   * than thanking someone for a payment they still have to make.
+   */
+  const awaitingMpesa = confirmation.paymentStatus !== "verified" &&
+    confirmation.paymentMethod !== "paypal" && confirmation.feeKes > 0;
   return <>
-    <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2>Thank you for registering!</h2><p>Your {confirmation.category} registration is saved. Reference: <strong>{confirmation.registrationId}</strong></p></div></div>
+    <div className="run-confirmation-heading"><CheckCircle2 size={25} aria-hidden="true" /><div><span className="eyebrow">Registration received</span><h2 tabIndex={-1}>{awaitingMpesa ? "Registration received – payment pending" : "Thank you for registering!"}</h2><p>Your {confirmation.category} registration is saved. Reference: <strong>{confirmation.registrationId}</strong></p></div></div>
     {confirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
       <h3>Payment confirmed</h3>
       <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
@@ -215,9 +221,35 @@ export function EventPage({
   const [unpaidNotice, setUnpaidNotice] = useState<RegistrationConfirmation | null>(null);
   const confirmationRef = useRef<HTMLElement>(null);
 
+  /*
+   * Once a registration is saved the dialog closes, and the confirmation has
+   * to be the next thing the person sees. Scrolling to the top of the panel
+   * rather than its centre keeps the heading and the reference on screen
+   * together, and moving focus to the heading takes a keyboard or screen
+   * reader user there too, instead of leaving them where the dialog was.
+   *
+   * Focus is moved without its own scroll so it cannot fight the smooth one.
+   */
   useEffect(() => {
-    if (registrationConfirmation) confirmationRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [registrationConfirmation]);
+    if (!registrationConfirmation && !groupConfirmation) return;
+    /*
+     * Waiting two frames lets the dialog finish unmounting and release its
+     * scroll lock first. Scrolling before that leaves the page settling a
+     * few hundred pixels short, with the hero still above the panel.
+     */
+    let frame = 0;
+    const settle = () => {
+      const panel = confirmationRef.current;
+      if (!panel) return;
+      const top = panel.getBoundingClientRect().top + window.scrollY - 16;
+      window.scrollTo({ top: Math.max(top, 0), behavior: "smooth" });
+      panel.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    };
+    frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(settle);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [registrationConfirmation, groupConfirmation]);
 
   const closeDialog = () => {
     setActiveDialog(null);

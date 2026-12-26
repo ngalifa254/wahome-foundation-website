@@ -68,12 +68,68 @@ export default function GroupRegistrationOutcome({
     }
   };
 
+  /*
+   * An unpaid M-Pesa group is here to pay, so the money comes first: the
+   * amount, then the Paybill steps, then who is in the group and how the
+   * price was reached. A paid group has nothing to do, so its receipt reads
+   * in the ordinary order.
+   */
+  const awaitingMpesa = !paid && isMpesa;
+
+  const paymentBlock = <section className="run-payment-instructions" aria-labelledby="group-payment-heading">
+    <h3 id="group-payment-heading">{paid ? "Payment" : awaitingMpesa ? `Pay ${money(confirmation.total)} by M-Pesa` : "Payment"}</h3>
+    {!paid && <p className="run-payment-amount">{money(confirmation.total)}</p>}
+
+    {paid ? <>
+      <p className="run-group-body">Every place in this group is paid and confirmed. No further payment is needed.</p>
+      {confirmation.paymentReceipt && <p className="run-payment-pending">Receipt: <strong>{confirmation.paymentReceipt}</strong>. Keep this with your group reference.</p>}
+    </> : awaitingMpesa ? <>
+      <ol className="run-payment-steps">
+        <li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li>
+        <li>Select <strong>Pay Bill</strong>.</li>
+        <li>Business Number: <strong>{MPESA_PAYBILL.businessNumber}</strong></li>
+        <li>Account Number: <strong>{MPESA_PAYBILL.accountNumber}</strong></li>
+        <li>Enter <strong>{money(confirmation.total)}</strong> and complete payment with your PIN.</li>
+      </ol>
+      <p className="run-group-body">
+        The account number is the same for everyone, so once you have paid please send your
+        {" "}<strong>M-Pesa confirmation code</strong> and your group reference{" "}
+        <strong>{confirmation.groupReference}</strong> to{" "}
+        <a href={`mailto:${FOUNDATION_CONTACT_EMAIL}?subject=${encodeURIComponent(`M-Pesa payment for ${confirmation.groupReference}`)}`}>{FOUNDATION_CONTACT_EMAIL}</a>{" "}
+        so the Foundation can match your payment to your group.
+      </p>
+      <p className="run-payment-pending">The group stays pending until the Foundation confirms payment. Keep this reference for your records.</p>
+    </> : <>
+      <p className="run-group-body">Your group's places are saved. To pay {money(confirmation.total)} by PayPal or card, open the registration form again with this reference to hand, or contact the Foundation and quote it.</p>
+      <p className="run-payment-pending">The group stays pending until payment is confirmed. Keep this reference for your records.</p>
+    </>}
+  </section>;
+
+  const detailsBlock = <section className="run-payment-instructions" aria-labelledby="group-participants-heading">
+    <h3 id="group-participants-heading">Participants ({confirmation.participants.length})</h3>
+    <ol className="run-group-participants">
+      {confirmation.participants.map((participant, index) => (
+        <li key={`${participant.name}-${index}`}>
+          <strong>{participant.name}</strong> — {participant.category}, {participant.tier}
+        </li>
+      ))}
+    </ol>
+
+    <h3 className="run-group-subheading">Price breakdown</h3>
+    <dl className="run-group-totals">
+      <div><dt>Subtotal</dt><dd>{money(confirmation.subtotal)}</dd></div>
+      <div><dt>Group discount ({groupDiscountPercent()}%)</dt><dd>−{money(confirmation.discount)}</dd></div>
+      <div className="run-group-total-row"><dt>Total</dt><dd>{money(confirmation.total)}</dd></div>
+      <div><dt>Status</dt><dd>{paid ? "Confirmed" : "Pending"}</dd></div>
+    </dl>
+  </section>;
+
   return <div className="run-group-outcome">
     <div className="run-confirmation-heading">
       <CheckCircle2 size={25} aria-hidden="true" />
       <div>
         <span className="eyebrow">Group registration received</span>
-        <h2>{paid ? "Your group is paid and confirmed" : "Your group's places are saved"}</h2>
+        <h2 tabIndex={-1}>{paid ? "Your group is paid and confirmed" : awaitingMpesa ? "Registration received – payment pending" : "Your group's places are saved"}</h2>
         <p>
           {confirmation.groupName ? <>{confirmation.groupName} — </> : null}
           Reference: <strong>{confirmation.groupReference}</strong>
@@ -81,49 +137,7 @@ export default function GroupRegistrationOutcome({
       </div>
     </div>
 
-    <div className="run-payment-instructions">
-      <h3>Participants ({confirmation.participants.length})</h3>
-      <ol className="run-group-participants">
-        {confirmation.participants.map((participant, index) => (
-          <li key={`${participant.name}-${index}`}>
-            <strong>{participant.name}</strong> — {participant.category}, {participant.tier}
-          </li>
-        ))}
-      </ol>
-
-      <h3>Payment</h3>
-      <dl className="run-group-totals">
-        <div><dt>Subtotal</dt><dd>{money(confirmation.subtotal)}</dd></div>
-        <div><dt>Group discount ({groupDiscountPercent()}%)</dt><dd>−{money(confirmation.discount)}</dd></div>
-        <div className="run-group-total-row"><dt>Total</dt><dd>{money(confirmation.total)}</dd></div>
-        <div><dt>Status</dt><dd>{paid ? "Confirmed" : "Pending"}</dd></div>
-      </dl>
-
-      {paid ? <>
-        <p>Every place in this group is paid and confirmed. No further payment is needed.</p>
-        {confirmation.paymentReceipt && <p className="run-payment-pending">Receipt: <strong>{confirmation.paymentReceipt}</strong>. Keep this with your group reference.</p>}
-      </> : isMpesa ? <>
-        <h3>Pay {money(confirmation.total)} by M-Pesa</h3>
-        <ol>
-          <li>Open M-Pesa and choose <strong>Lipa na M-Pesa</strong>.</li>
-          <li>Select <strong>Pay Bill</strong>.</li>
-          <li>Business Number: <strong>{MPESA_PAYBILL.businessNumber}</strong></li>
-          <li>Account Number: <strong>{MPESA_PAYBILL.accountNumber}</strong></li>
-          <li>Enter <strong>{money(confirmation.total)}</strong> and complete payment with your PIN.</li>
-        </ol>
-        <p>
-          The account number is the same for everyone, so once you have paid please send your
-          {" "}<strong>M-Pesa confirmation code</strong> and your group reference{" "}
-          <strong>{confirmation.groupReference}</strong> to{" "}
-          <a href={`mailto:${FOUNDATION_CONTACT_EMAIL}?subject=${encodeURIComponent(`M-Pesa payment for ${confirmation.groupReference}`)}`}>{FOUNDATION_CONTACT_EMAIL}</a>{" "}
-          so the Foundation can match your payment to your group.
-        </p>
-        <p className="run-payment-pending">The group stays pending until the Foundation confirms payment. Keep this reference for your records.</p>
-      </> : <>
-        <p>Your group's places are saved. To pay {money(confirmation.total)} by PayPal or card, open the registration form again with this reference to hand, or contact the Foundation and quote it.</p>
-        <p className="run-payment-pending">The group stays pending until payment is confirmed. Keep this reference for your records.</p>
-      </>}
-    </div>
+    {awaitingMpesa ? <>{paymentBlock}{detailsBlock}</> : <>{detailsBlock}{paymentBlock}</>}
 
     <div className="run-group-actions">
       <button type="button" className="run-group-action" onClick={() => void handleCopy()}>

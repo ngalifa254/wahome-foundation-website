@@ -20,7 +20,14 @@
 .run-payment-instructions { margin:22px 0 0 38px; border:1px solid #d8e5eb; border-radius:10px; background:#fff; padding:20px; }
 .run-payment-instructions h3 { margin:0 0 3px; color:var(--ink); font-size:18px; }
 .run-payment-amount { margin:0 0 12px; color:#1e5f32; font-size:22px; font-weight:700; }
-.run-payment-instructions ol { display:grid; gap:7px; margin:0; padding-left:20px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
+/*
+ * These lists stay block-level list items on purpose. Laying an <ol> out as
+ * a grid turns its children into grid items, which drops the numbers the
+ * steps are read by, so the spacing comes from margins instead.
+ */
+.run-payment-instructions ol { margin:0; padding-left:22px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; list-style:decimal outside; }
+.run-payment-instructions ol li + li { margin-top:7px; }
+.run-payment-instructions ol li::marker { color:var(--ink); font-weight:600; }
 .run-payment-instructions li strong { color:var(--ink); }
 .run-payment-pending { margin:14px 0 0; color:#526778; font-size:var(--type-caption); line-height:1.6; }
 .run-student-confirmation { margin:20px 0 0 38px; }
@@ -197,8 +204,33 @@
  * keeps: no email is necessarily sent, so it has to be readable, copyable and
  * printable on its own.
  */
-.run-group-participants { display:grid; gap:5px; margin:0 0 16px; padding-left:20px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
+/* Numbered, so a contact can count the group off against their own list. */
+.run-group-participants { margin:0 0 16px; padding-left:22px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; list-style:decimal outside; }
+.run-group-participants li + li { margin-top:5px; }
+.run-group-participants li::marker { color:var(--ink); font-weight:600; }
 .run-group-participants li strong { color:var(--ink); }
+
+/*
+ * Body copy inside the panel reads at the same size and colour as the
+ * numbered steps beside it. Without this it falls back to the browser's
+ * default and sits noticeably larger and darker than everything around it.
+ */
+.run-payment-instructions .run-group-body { margin:14px 0 0; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
+.run-payment-instructions .run-group-body strong { color:var(--ink); }
+
+/* A heading that follows other content needs room above it. */
+.run-payment-instructions h3 + * { margin-top:0; }
+.run-payment-instructions .run-group-subheading,
+.run-payment-instructions > h3:not(:first-child) { margin-top:26px; }
+.run-group-outcome .run-payment-instructions + .run-payment-instructions { margin-top:18px; }
+
+/*
+ * The confirmation heading takes focus when the panel appears, so a keyboard
+ * or screen-reader user lands on it instead of back where the dialog was.
+ * Only a keyboard user sees the ring; the programmatic focus itself is silent.
+ */
+.run-confirmation-heading h2:focus { outline:none; }
+.run-confirmation-heading h2:focus-visible { outline:2px solid #2C6E9E; outline-offset:4px; border-radius:3px; }
 .run-group-totals { display:grid; gap:6px; margin:0 0 16px; }
 .run-group-totals > div { display:flex; justify-content:space-between; gap:16px; color:var(--quiet); font-size:var(--type-small); }
 .run-group-totals dt { margin:0; }
