@@ -175,48 +175,41 @@
 .admin-money-figure { color:hsl(var(--foreground)); font-size:20px; font-weight:700; line-height:1.25; }
 .admin-money-note { color:hsl(var(--muted-foreground)); font-size:12px; line-height:1.45; }
 
-.admin-group-view { margin-bottom:18px; }
-.admin-group-view-title { margin:0 0 10px; color:hsl(var(--foreground)); font-size:14px; font-weight:700; }
-.admin-group-list { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
-.admin-group-card { display:flex; flex-direction:column; gap:10px; border:1px solid hsl(var(--border)); border-radius:10px; background:hsl(var(--card)); padding:14px 16px; }
-.admin-group-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
-.admin-group-ref { display:block; color:hsl(var(--foreground)); font-size:14px; font-weight:700; }
-.admin-group-name { display:block; color:hsl(var(--muted-foreground)); font-size:12px; }
 .admin-group-figures { display:grid; gap:4px; margin:0; }
 .admin-group-figures > div { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
 .admin-group-figures dt { margin:0; color:hsl(var(--muted-foreground)); }
 .admin-group-figures dd { margin:0; color:hsl(var(--foreground)); font-weight:600; text-align:right; word-break:break-word; }
 .admin-group-total { border-top:1px solid hsl(var(--border)); padding-top:4px; }
 .admin-group-total dt, .admin-group-total dd { font-weight:700; }
-.admin-group-card-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .admin-group-badge { display:inline-block; border-radius:4px; background:hsl(var(--muted)); padding:0 5px; color:hsl(var(--muted-foreground)); font-size:10px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; }
 
 @media (max-width:640px) {
-  .admin-group-list { grid-template-columns:1fr; }
   .admin-money-tiles { grid-template-columns:1fr; }
 }
 
 /*
- * Groups awaiting payment, lifted above the table.
+ * The groups table.
  *
- * A pending group is money the Foundation has not collected yet, and in the
- * table its members read like any other pending row. This band states how
- * many there are, what each is owed, and puts the confirm action in reach.
+ * One row per group, pending first, opening in place. A group is a single
+ * payment, so it gets a single row and a single action; the cards and the
+ * warning band this replaces said the same things twice and pushed the
+ * table itself off the screen.
  */
-.admin-group-pending { margin: 0 0 18px; border: 1px solid hsl(var(--warning, 38 92% 50%) / 0.35); border-left: 3px solid hsl(var(--warning, 38 92% 50%)); border-radius: 10px; background: hsl(var(--warning, 38 92% 50%) / 0.06); padding: 14px 16px; }
-.admin-group-pending-title { margin: 0 0 10px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
-.admin-group-pending-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.admin-group-pending-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); padding: 10px 12px; }
-.admin-group-pending-who { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
-.admin-group-pending-who strong { color: hsl(var(--foreground)); font-size: 12px; }
-.admin-group-pending-who > span { color: hsl(var(--muted-foreground)); font-size: 11px; }
-.admin-group-pending-meta { color: hsl(var(--muted-foreground)); font-size: 11px; }
-.admin-group-pending-clash { color: hsl(var(--destructive)); font-weight: 600; }
-.admin-group-pending-total { color: hsl(var(--foreground)); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.admin-group-row { cursor: pointer; }
+.admin-group-row:hover > td { background: hsl(var(--muted) / 0.5); }
+.admin-group-row[aria-expanded="true"] > td { background: hsl(var(--muted) / 0.6); }
+.admin-group-detail-row > td { background: hsl(var(--muted) / 0.3); padding: 0; }
+.admin-group-detail { display: grid; gap: 24px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, auto); padding: 18px 16px; }
+.admin-group-detail > div { min-width: 0; }
+.admin-group-detail .admin-group-members { margin-bottom: 0; }
+.admin-group-clash-note { margin: 10px 0 0; color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.5; }
+.admin-group-detail-actions { display: grid; align-content: start; gap: 6px; }
+.admin-group-detail-actions button { justify-content: flex-start; white-space: nowrap; }
 
 /* The participant list inside the group confirmation window. */
 .admin-group-members-title { margin: 0 0 8px; color: hsl(var(--foreground)); font-size: 12px; font-weight: 600; }
-.admin-group-members { display: grid; gap: 6px; margin: 0 0 16px; padding-left: 20px; list-style: decimal outside; }
+.admin-group-members { margin: 0 0 16px; padding-left: 20px; list-style: decimal outside; }
+.admin-group-members li + li { margin-top: 6px; }
 .admin-group-members li { color: hsl(var(--muted-foreground)); font-size: 12px; }
 .admin-group-members li::marker { color: hsl(var(--foreground)); font-weight: 600; }
 .admin-group-member-name { color: hsl(var(--foreground)); font-weight: 500; }
@@ -229,6 +222,6 @@
 .admin-text-input:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
 
 @media (max-width: 640px) {
-  .admin-group-pending-row { align-items: flex-start; }
-  .admin-group-pending-row .admin-primary-button { width: 100%; }
+  .admin-group-detail { grid-template-columns: 1fr; gap: 16px; padding: 14px 12px; }
+  .admin-group-detail-actions button { width: 100%; }
 }

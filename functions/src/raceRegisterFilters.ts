@@ -30,6 +30,7 @@ export interface RegisterGroup {
   contactEmail?: string | null;
   contactPhone?: string | null;
   paymentStatus?: string;
+  paymentMethod?: string;
   registrationStatus?: string;
 }
 
@@ -163,4 +164,102 @@ export function groupsAwaitingPayment<T extends RegisterGroup>(
   return groups.filter((group) =>
     group.registrationStatus !== "cancelled" &&
     group.paymentStatus !== "verified");
+}
+
+/**
+ * Whether a group can be marked paid by a staff member.
+ *
+ * A PayPal group never can. Only a capture PayPal itself reports, checked
+ * for amount and currency, may mark one paid; from the register a staff
+ * member cannot see a PayPal payment at all, so confirming would be a
+ * guess recorded as money. The server refuses it too.
+ * @param {RegisterGroup} group The group.
+ * @return {boolean} True only for a group that pays by M-Pesa.
+ */
+export function canConfirmGroupByHand(group: RegisterGroup): boolean {
+  return group.paymentMethod !== "paypal" &&
+    group.paymentStatus !== "verified" &&
+    group.registrationStatus !== "cancelled";
+}
+
+/**
+ * The status word shown against a group.
+ * @param {RegisterGroup} group The group.
+ * @return {string} Cancelled, Confirmed, Awaiting PayPal or Pending.
+ */
+export function groupStatusLabel(group: RegisterGroup): string {
+  if (group.registrationStatus === "cancelled") return "Cancelled";
+  if (group.paymentStatus === "verified") return "Confirmed";
+  return group.paymentMethod === "paypal" ? "Awaiting PayPal" : "Pending";
+}
+
+/**
+ * Whether a group matches the search box, by reference, name or contact.
+ * @param {RegisterGroup} group The group.
+ * @param {string} query What was typed in the search box.
+ * @return {boolean} True when the group should be shown.
+ */
+export function matchesGroupSearch(
+  group: RegisterGroup,
+  query: string,
+): boolean {
+  const needle = (query || "").trim().toLowerCase();
+  if (needle === "") return true;
+  return [
+    group.groupReference,
+    group.groupName,
+    group.contactName,
+    group.contactEmail,
+    group.contactPhone,
+  ]
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value !== "")
+    .some((value) => value.toLowerCase().includes(needle));
+}
+
+/**
+ * Orders groups so the ones still owed money come first.
+ *
+ * Staff open this view to collect, and a paid group is a record rather
+ * than a task. Cancelled groups sink to the bottom.
+ * @param {RegisterGroup[]} groups The groups to order.
+ * @return {RegisterGroup[]} A new array, pending first.
+ */
+export function sortGroupsPendingFirst<T extends RegisterGroup>(
+  groups: readonly T[],
+): T[] {
+  const rank = (group: T): number => {
+    if (group.registrationStatus === "cancelled") return 2;
+    return group.paymentStatus === "verified" ? 1 : 0;
+  };
+  return [...groups].sort((left, right) => rank(left) - rank(right));
+}
+
+/** How many groups sit in each status tab. */
+export interface GroupStatusCounts {
+  all: number;
+  verified: number;
+  pending: number;
+}
+
+/**
+ * Counts groups per status tab, cancelled ones excluded from every count
+ * so the tabs agree with what the table shows.
+ * @param {RegisterGroup[]} groups Every group loaded.
+ * @return {GroupStatusCounts} The counts for the tabs.
+ */
+export function groupStatusCounts(
+  groups: readonly RegisterGroup[],
+): GroupStatusCounts {
+  const active = groups.filter(
+    (group) => group.registrationStatus !== "cancelled",
+  );
+  const verified = active.filter(
+    (group) => group.paymentStatus === "verified",
+  ).length;
+  return {
+    all: active.length,
+    verified,
+    pending: active.length - verified,
+  };
 }

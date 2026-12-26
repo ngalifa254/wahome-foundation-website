@@ -179,3 +179,96 @@ test("groups awaiting payment are the active, unpaid ones", () => {
   ]);
   assert.deepEqual(waiting.map((entry) => entry.id), ["pending"]);
 });
+
+const {
+  canConfirmGroupByHand,
+  groupStatusCounts,
+  groupStatusLabel,
+  matchesGroupSearch,
+  sortGroupsPendingFirst,
+} = require("../lib/raceRegisterFilters.js");
+
+test("a PayPal group can never be confirmed by hand", () => {
+  assert.equal(canConfirmGroupByHand(group({paymentMethod: "paypal"})), false);
+  assert.equal(
+    canConfirmGroupByHand(group({paymentMethod: "paypal",
+      paymentStatus: "pending"})), false);
+});
+
+test("a pending M-Pesa group can be confirmed by hand", () => {
+  assert.equal(canConfirmGroupByHand(group({paymentMethod: "mpesa"})), true);
+});
+
+test("a paid or cancelled group cannot be confirmed again", () => {
+  assert.equal(
+    canConfirmGroupByHand(group({paymentStatus: "verified"})), false);
+  assert.equal(
+    canConfirmGroupByHand(group({registrationStatus: "cancelled"})), false);
+});
+
+test("a PayPal group reads as awaiting PayPal, not pending", () => {
+  assert.equal(groupStatusLabel(group({paymentMethod: "paypal"})),
+    "Awaiting PayPal");
+  assert.equal(groupStatusLabel(group({paymentMethod: "mpesa"})), "Pending");
+  assert.equal(groupStatusLabel(group({paymentStatus: "verified"})),
+    "Confirmed");
+  assert.equal(groupStatusLabel(group({registrationStatus: "cancelled"})),
+    "Cancelled");
+});
+
+test("a cancelled group reads as cancelled whatever it paid", () => {
+  assert.equal(
+    groupStatusLabel(group({registrationStatus: "cancelled",
+      paymentStatus: "verified"})),
+    "Cancelled");
+});
+
+test("groups are searched by reference, name and contact", () => {
+  const entry = group();
+  assert.equal(matchesGroupSearch(entry, "MFM-G-1234"), true);
+  assert.equal(matchesGroupSearch(entry, "riverside"), true);
+  assert.equal(matchesGroupSearch(entry, "Asha"), true);
+  assert.equal(matchesGroupSearch(entry, "asha@example.test"), true);
+  assert.equal(matchesGroupSearch(entry, "254700111222"), true);
+  assert.equal(matchesGroupSearch(entry, "Nairobi"), false);
+  assert.equal(matchesGroupSearch(entry, "  "), true);
+});
+
+test("pending groups are listed before paid and cancelled ones", () => {
+  const ordered = sortGroupsPendingFirst([
+    group({id: "paid", paymentStatus: "verified"}),
+    group({id: "cancelled", registrationStatus: "cancelled"}),
+    group({id: "pending"}),
+    group({id: "pending2"}),
+  ]);
+  assert.deepEqual(ordered.map((entry) => entry.id),
+    ["pending", "pending2", "paid", "cancelled"]);
+});
+
+test("ordering does not change the array it was given", () => {
+  const input = [
+    group({id: "paid", paymentStatus: "verified"}),
+    group({id: "pending"}),
+  ];
+  sortGroupsPendingFirst(input);
+  assert.deepEqual(input.map((entry) => entry.id), ["paid", "pending"]);
+});
+
+test("the group tabs count active groups only", () => {
+  const counts = groupStatusCounts([
+    group({id: "a"}),
+    group({id: "b", paymentStatus: "verified"}),
+    group({id: "c", registrationStatus: "cancelled"}),
+    group({id: "d", paymentMethod: "paypal"}),
+  ]);
+  assert.deepEqual(counts, {all: 3, verified: 1, pending: 2});
+});
+
+test("the group tab counts always add up", () => {
+  const groups = [
+    group({id: "a"}), group({id: "b", paymentStatus: "verified"}),
+    group({id: "c", registrationStatus: "cancelled"}),
+  ];
+  const counts = groupStatusCounts(groups);
+  assert.equal(counts.verified + counts.pending, counts.all);
+});

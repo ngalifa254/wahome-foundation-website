@@ -11,7 +11,7 @@ import {ALLOWED_RACE_CATEGORIES, MPESA_CODE_MESSAGE, normalizeEmailAddress, norm
 import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
 import {composeGroupConfirmationEmail, FOUNDATION_CONTACT_EMAIL} from "./raceGroupEmail.js";
 import {checkOrderUsable, reconciliationFields} from "./racePaymentGuards.js";
-import {assertMpesaCodeUnused, MpesaCodeReusedError, previewMemberWithdrawal, WithdrawalError} from "./raceGroupChanges.js";
+import {assertMpesaCodeUnused, groupHandConfirmRefusal, MpesaCodeReusedError, previewMemberWithdrawal, WithdrawalError} from "./raceGroupChanges.js";
 import {priceGroup} from "./raceGroupPricing.js";
 import {filterAdminDonationRows} from "./generalDonations.js";
 import {MpesaDonationError, normalizeMpesaDonation} from "./mpesaDonations.js";
@@ -2194,11 +2194,11 @@ export const confirmRaceGroup = onCall(async (request) => {
   if (group.paymentStatus === "verified") {
     return {paymentStatus: "verified" as const, alreadyVerified: true, memberCount: Number(group.participantCount || 0)};
   }
-  if (group.registrationStatus === "cancelled") {
-    throw new HttpsError("failed-precondition", "This group has been cancelled.");
-  }
-  if (group.paymentProvider === "paypal" && typeof group.paypalOrderId === "string" && group.paypalOrderId) {
-    throw new HttpsError("failed-precondition", "This group has an open PayPal order. Verify that payment through the PayPal reconciliation tools.");
+  // The rule itself lives in raceGroupChanges, so the register and this
+  // callable cannot disagree about what may be confirmed by hand.
+  const handRefusal = groupHandConfirmRefusal(group as Record<string, string>);
+  if (handRefusal) {
+    throw new HttpsError("failed-precondition", handRefusal);
   }
 
   const isMpesaGroup = group.paymentMethod !== "paypal";

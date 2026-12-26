@@ -234,3 +234,42 @@ export function previewMemberWithdrawal(input: {
     fingerprint,
   };
 }
+
+/**
+ * The reason a group cannot be confirmed by hand, or "" when it can be.
+ *
+ * A PayPal group is never confirmed by hand. Only a capture PayPal itself
+ * reports, checked for amount and currency, may mark one paid: a staff
+ * member cannot see a PayPal payment from the register, and confirming on
+ * a guess records money that may never have arrived. The reconciliation
+ * tools are the route, whether or not an order is currently open.
+ *
+ * Lives here, as a pure function, so the callable and the register share
+ * one rule and it can be tested without Firestore.
+ *
+ * @param {object} group The group's payment and status fields.
+ * @param {string} [group.paymentMethod] The rail the group chose.
+ * @param {string} [group.paymentProvider] The provider actually used.
+ * @param {string} [group.paymentStatus] Whether it is already verified.
+ * @param {string} [group.registrationStatus] Whether it is cancelled.
+ * @return {string} The refusal in plain words, or "" to allow it.
+ */
+export function groupHandConfirmRefusal(group: {
+  paymentMethod?: string | null;
+  paymentProvider?: string | null;
+  paymentStatus?: string | null;
+  registrationStatus?: string | null;
+}): string {
+  if (group.registrationStatus === "cancelled") {
+    return "This group has been cancelled.";
+  }
+  if (group.paymentStatus === "verified") {
+    return "This group's payment is already confirmed.";
+  }
+  if (group.paymentMethod === "paypal" || group.paymentProvider === "paypal") {
+    return "This group pays by PayPal, so it cannot be confirmed by " +
+      "hand. Check the payment with the PayPal reconciliation tools, " +
+      "which confirm the group when PayPal reports the capture.";
+  }
+  return "";
+}

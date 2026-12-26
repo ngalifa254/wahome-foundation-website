@@ -5,6 +5,7 @@ const {
   WithdrawalError,
   assertMpesaCodeUnused,
   groupFingerprint,
+  groupHandConfirmRefusal,
   isLiveMember,
   previewMemberWithdrawal,
 } = require("../lib/raceGroupChanges.js");
@@ -216,4 +217,67 @@ test("re-confirming the same group with the same code is a retry", () => {
     {groupId: "group-a", groupReference: "MFM-G-1111"},
     "group-a",
   ));
+});
+
+/*
+ * Confirming by hand: a PayPal group never can be.
+ *
+ * A staff member cannot see a PayPal payment from the register, so letting
+ * them tick one off records money that may never have arrived. The register
+ * and the callable read this one rule.
+ */
+test("an M-Pesa group pending payment can be confirmed by hand", () => {
+  assert.equal(groupHandConfirmRefusal({
+    paymentMethod: "mpesa",
+    paymentStatus: "pending",
+    registrationStatus: "active",
+  }), "");
+});
+
+test("a group with no method recorded is treated as M-Pesa", () => {
+  assert.equal(groupHandConfirmRefusal({paymentStatus: "pending"}), "");
+});
+
+test("a PayPal group is refused, and the refusal names the route", () => {
+  const refusal = groupHandConfirmRefusal({
+    paymentMethod: "paypal",
+    paymentStatus: "pending",
+    registrationStatus: "active",
+  });
+  assert.match(refusal, /cannot be confirmed by hand/);
+  assert.match(refusal, /reconciliation tools/);
+});
+
+test("a group whose provider is PayPal is refused too", () => {
+  // The method may say mpesa while the money actually came through PayPal.
+  const refusal = groupHandConfirmRefusal({
+    paymentMethod: "mpesa",
+    paymentProvider: "paypal",
+    paymentStatus: "pending",
+  });
+  assert.match(refusal, /cannot be confirmed by hand/);
+});
+
+test("a PayPal group with no order open is still refused", () => {
+  // Refusing only while an order exists would leave a window in which a
+  // PayPal group could be ticked off by hand.
+  assert.match(groupHandConfirmRefusal({
+    paymentMethod: "paypal",
+    paymentStatus: "pending",
+  }), /cannot be confirmed by hand/);
+});
+
+test("a cancelled group is refused before anything else", () => {
+  assert.equal(groupHandConfirmRefusal({
+    paymentMethod: "mpesa",
+    paymentStatus: "pending",
+    registrationStatus: "cancelled",
+  }), "This group has been cancelled.");
+});
+
+test("a group already paid is refused, so it cannot be confirmed twice", () => {
+  assert.match(groupHandConfirmRefusal({
+    paymentMethod: "mpesa",
+    paymentStatus: "verified",
+  }), /already confirmed/);
 });
