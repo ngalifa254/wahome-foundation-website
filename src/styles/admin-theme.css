@@ -195,3 +195,40 @@
   .admin-group-list { grid-template-columns:1fr; }
   .admin-money-tiles { grid-template-columns:1fr; }
 }
+
+/*
+ * Groups awaiting payment, lifted above the table.
+ *
+ * A pending group is money the Foundation has not collected yet, and in the
+ * table its members read like any other pending row. This band states how
+ * many there are, what each is owed, and puts the confirm action in reach.
+ */
+.admin-group-pending { margin: 0 0 18px; border: 1px solid hsl(var(--warning, 38 92% 50%) / 0.35); border-left: 3px solid hsl(var(--warning, 38 92% 50%)); border-radius: 10px; background: hsl(var(--warning, 38 92% 50%) / 0.06); padding: 14px 16px; }
+.admin-group-pending-title { margin: 0 0 10px; color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
+.admin-group-pending-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.admin-group-pending-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; background: hsl(var(--card)); padding: 10px 12px; }
+.admin-group-pending-who { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.admin-group-pending-who strong { color: hsl(var(--foreground)); font-size: 12px; }
+.admin-group-pending-who > span { color: hsl(var(--muted-foreground)); font-size: 11px; }
+.admin-group-pending-meta { color: hsl(var(--muted-foreground)); font-size: 11px; }
+.admin-group-pending-clash { color: hsl(var(--destructive)); font-weight: 600; }
+.admin-group-pending-total { color: hsl(var(--foreground)); font-size: 13px; font-weight: 700; white-space: nowrap; }
+
+/* The participant list inside the group confirmation window. */
+.admin-group-members-title { margin: 0 0 8px; color: hsl(var(--foreground)); font-size: 12px; font-weight: 600; }
+.admin-group-members { display: grid; gap: 6px; margin: 0 0 16px; padding-left: 20px; list-style: decimal outside; }
+.admin-group-members li { color: hsl(var(--muted-foreground)); font-size: 12px; }
+.admin-group-members li::marker { color: hsl(var(--foreground)); font-weight: 600; }
+.admin-group-member-name { color: hsl(var(--foreground)); font-weight: 500; }
+.admin-group-member-meta { margin-left: 8px; color: hsl(var(--muted-foreground)); font-size: 11px; }
+
+/* A labelled field inside a dialog. */
+.admin-field-block { display: grid; gap: 4px; margin: 0 0 16px; }
+.admin-field-help { color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.5; }
+.admin-text-input { width: 100%; min-height: 36px; border: 1px solid hsl(var(--border)); border-radius: 7px; background: hsl(var(--background)); padding: 7px 10px; color: hsl(var(--foreground)); font-size: 13px; letter-spacing: .04em; }
+.admin-text-input:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .admin-group-pending-row { align-items: flex-start; }
+  .admin-group-pending-row .admin-primary-button { width: 100%; }
+}
