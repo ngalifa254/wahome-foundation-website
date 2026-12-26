@@ -150,12 +150,20 @@ test("cancel: an unapproved order cannot be captured", async () => {
   const order = await store.read(orderId);
   await store.write({...order, outcome: "cancel"});
 
-  const captured = await capturePayPalOrder(
-    {...credentials("5.00", "REG-0001"), fetchImpl: fakeFetch},
-    orderId,
-    "sandbox",
+  // PayPal refuses it by name, and the refusal says which name.
+  await assert.rejects(
+    () => capturePayPalOrder(
+      {...credentials("5.00", "REG-0001"), fetchImpl: fakeFetch},
+      orderId,
+      "sandbox",
+    ),
+    (error) => {
+      assert.equal(error.name, "PayPalCaptureRefused");
+      assert.equal(error.issue, "ORDER_NOT_APPROVED");
+      assert.match(error.buyerMessage, /not approved/i);
+      return true;
+    },
   );
-  assert.equal(captured, null, "nothing was approved, so nothing verifies");
   // And no money moved, so the order is still open for another attempt.
   const after = await store.read(orderId);
   assert.equal(after.status, "CREATED");
@@ -177,17 +185,27 @@ test("decline: the payment is refused and nothing is taken", async () => {
   await store.write({...order, outcome: "decline"});
 
   let diagnostics = null;
-  const captured = await capturePayPalOrder(
-    {...credentials("5.00", "REG-0002"), fetchImpl: fakeFetch},
-    orderId,
-    "sandbox",
-    (reported) => {
-      diagnostics = reported;
+  // The buyer is told their card was declined, not that our amount was
+  // wrong, and the mismatch diagnostics are never reached.
+  await assert.rejects(
+    () => capturePayPalOrder(
+      {...credentials("5.00", "REG-0002"), fetchImpl: fakeFetch},
+      orderId,
+      "sandbox",
+      (reported) => {
+        diagnostics = reported;
+      },
+    ),
+    (error) => {
+      assert.equal(error.issue, "INSTRUMENT_DECLINED");
+      assert.match(error.buyerMessage, /card was declined/i);
+      assert.match(error.buyerMessage, /M-Pesa/);
+      assert.ok(!/amount or currency/i.test(error.buyerMessage));
+      return true;
     },
   );
-  // No verified payment, so the caller refuses it and records nothing.
-  assert.equal(captured, null);
-  assert.equal(diagnostics.matches.captureStatus, false);
+  assert.equal(diagnostics, null,
+    "a declined card is not an amount or currency mismatch");
   const after = await store.read(orderId);
   assert.equal(after.status, "CREATED");
   assert.equal(after.captureId, undefined);

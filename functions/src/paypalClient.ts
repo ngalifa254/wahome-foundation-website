@@ -1,6 +1,10 @@
 import {fakePayPalAllowed} from "./fakePayPalGuard.js";
 import {createFakePayPalFetch} from "./fakePayPal.js";
 import {createFirestoreStore} from "./fakePayPalStore.js";
+import {
+  describePayPalCaptureFailure,
+  PayPalCaptureRefused,
+} from "./paypalCaptureIssues.js";
 
 /*
  * Which fetch the PayPal calls go through.
@@ -257,10 +261,16 @@ export async function capturePayPalOrder(
     message?: string;
     name?: string;
   };
-  // If this order was captured successfully before verification failed, a
-  // second capture returns 422. Read the existing order so an admin retry can
-  // verify that already-completed payment without charging the buyer again.
+  /*
+   * A 422 is PayPal declining to take the money, with one exception:
+   * an order captured once already. Only that case is worth re-reading,
+   * so an admin retry can verify the completed payment without charging
+   * the buyer twice. Every other 422 is a refusal, and re-reading it
+   * used to turn "your card was declined" into "the amount did not
+   * match": a reason that was both wrong and impossible to act on.
+   */
   if (!response.ok && response.status === 422) {
+    const failure = describePayPalCaptureFailure(result);
     const orderResponse = await fetchImpl(
       `${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}`,
       {
@@ -269,9 +279,21 @@ export async function capturePayPalOrder(
         signal: AbortSignal.timeout(15000),
       },
     );
-    if (orderResponse.ok) {
+    const order = orderResponse.ok ?
+      await orderResponse.json() as PayPalOrderResult :
+      null;
+    /*
+     * The order's own status is the only thing that proves whether
+     * money moved. COMPLETED means it did, and this is the retry after
+     * a capture that succeeded before verification failed: carry on
+     * and verify it rather than charging the buyer again. Anything
+     * else is a refusal, named by its issue code.
+     */
+    if (order?.status === "COMPLETED") {
       response = orderResponse;
-      result = await orderResponse.json() as PayPalOrderResult;
+      result = order;
+    } else {
+      throw new PayPalCaptureRefused(failure);
     }
   }
   if (!response.ok) {

@@ -60,6 +60,27 @@ export function isUnreachableServer(error: unknown): boolean {
 }
 
 /**
+ * Strips the HTTP status the SDK tacks onto a callable error.
+ *
+ * The Firebase client appends the status in brackets, so a message
+ * written for the person reading it arrives as "Your card was
+ * declined. ... [400]". The number means nothing to them and belongs
+ * in the logs, not on the page.
+ *
+ * @param {unknown} error Whatever the callable threw.
+ * @param {string} fallback What to say when there is nothing better.
+ * @return {string} The message, without the bracketed status.
+ */
+export function callableMessage(error: unknown, fallback: string): string {
+  const raw = error && typeof error === "object" &&
+    typeof (error as {message?: unknown}).message === "string" ?
+    (error as {message: string}).message :
+    "";
+  const cleaned = raw.replace(/\s*\[\d+\]\s*$/, "").trim();
+  return cleaned || fallback;
+}
+
+/**
  * The message to show when a registration submission fails.
  *
  * @param {unknown} error Whatever the callable threw.
@@ -76,9 +97,5 @@ export function registrationFailureMessage(
    * an Error, but not every thrown thing is, and the server's wording is
    * worth more than a generic fallback wherever it can be found.
    */
-  const message = error && typeof error === "object" &&
-    typeof (error as {message?: unknown}).message === "string" ?
-    (error as {message: string}).message.trim() :
-    "";
-  return message || fallback;
+  return callableMessage(error, fallback);
 }

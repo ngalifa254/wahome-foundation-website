@@ -110,3 +110,20 @@ test("an error with no message falls back", () => {
     "Registration failed.",
   );
 });
+
+test("the bracketed HTTP status never reaches the person", () => {
+  const {callableMessage} = require("../lib/callableErrors");
+  assert.equal(
+    callableMessage(
+      {message: "Your card was declined. You can try again. [400]"},
+      "Something went wrong.",
+    ),
+    "Your card was declined. You can try again.",
+  );
+  // A number that is part of the sentence is left alone.
+  assert.equal(
+    callableMessage({message: "Pay KES 500 [2] now"}, "fallback"),
+    "Pay KES 500 [2] now",
+  );
+  assert.equal(callableMessage({message: "  [503]  "}, "fallback"), "fallback");
+});

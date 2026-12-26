@@ -220,14 +220,23 @@ export function createFakePayPalFetch(store: FakePayPalStore): typeof fetch {
       if (order.status === "COMPLETED") {
         return json(422, {
           name: "UNPROCESSABLE_ENTITY",
-          message: "Order already captured.",
+          message: "The requested action could not be performed.",
+          details: [{
+            issue: "ORDER_ALREADY_CAPTURED",
+            description: "Order already captured.",
+          }],
         });
       }
 
       if (order.outcome === "cancel") {
+        // Live PayPal's shape: the reason is in details[0].issue.
         return json(422, {
-          name: "ORDER_NOT_APPROVED",
-          message: "Payer has not yet approved the order.",
+          name: "UNPROCESSABLE_ENTITY",
+          message: "The requested action could not be performed.",
+          details: [{
+            issue: "ORDER_NOT_APPROVED",
+            description: "Payer has not yet approved the order.",
+          }],
         });
       }
 
@@ -235,9 +244,14 @@ export function createFakePayPalFetch(store: FakePayPalStore): typeof fetch {
         // No money moves and the order stays open, so the buyer can try
         // again with another method. PayPal's own wording.
         return json(422, {
-          name: "INSTRUMENT_DECLINED",
-          message: "The instrument presented was either declined by the " +
-            "processor or bank, or it cannot be used for this payment.",
+          name: "UNPROCESSABLE_ENTITY",
+          message: "The requested action could not be performed.",
+          details: [{
+            issue: "INSTRUMENT_DECLINED",
+            description: "The instrument presented was either declined " +
+              "by the processor or bank, or it cannot be used for this " +
+              "payment.",
+          }],
         });
       }
 

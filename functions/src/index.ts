@@ -21,6 +21,7 @@ import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow}
 import {fakePayPalRefusal} from "./fakePayPalGuard.js";
 import {FAKE_PAYPAL_OUTCOMES, type FakePayPalOutcome} from "./fakePayPal.js";
 import {createFirestoreStore} from "./fakePayPalStore.js";
+import {PayPalCaptureRefused} from "./paypalCaptureIssues.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
 import {createRaceOrderForRegistration, expectedRaceCaptureUsd, formatRaceUsdPrice, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
@@ -1878,6 +1879,11 @@ export const captureRacePayPalOrder = onCall({
         };
       }
     } catch (error) {
+      // The same split as the individual rail, for the same reason.
+      if (error instanceof PayPalCaptureRefused) {
+        await groupRef.update({paymentError: error.adminReason});
+        throw new HttpsError("failed-precondition", error.buyerMessage);
+      }
       console.error("PayPal group capture failed", error instanceof Error ? error.message : "unknown error");
       throw new HttpsError("unavailable", "PayPal could not confirm this group payment right now. Please try again.");
     }
@@ -1958,6 +1964,17 @@ export const captureRacePayPalOrder = onCall({
       } : null;
     }, expectedUsd);
   } catch (error) {
+    /*
+     * PayPal refused the capture, so no money moved. Say which refusal
+     * it was: a declined card is the buyer's to act on, and telling
+     * them the amount did not match sent them looking in the wrong
+     * place. The register keeps the same reason, so staff and buyer
+     * are never told two different stories about one payment.
+     */
+    if (error instanceof PayPalCaptureRefused) {
+      await registrationRef.update({paymentError: error.adminReason});
+      throw new HttpsError("failed-precondition", error.buyerMessage);
+    }
     const message = error instanceof Error ? error.message : "unknown error";
     if (message.includes("did not match this registration package")) {
       await registrationRef.update({paymentError: "PayPal payment amount or currency did not match this registration package."});

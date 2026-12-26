@@ -6,6 +6,7 @@ import { functions } from "@/lib/firebase";
 import RegistrationForm, { type GroupConfirmation, type RegistrationConfirmation } from "./RegistrationForm";
 import GroupRegistrationOutcome from "./components/GroupRegistrationOutcome";
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
+import {callableMessage} from "../../functions/src/callableErrors";
 import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
 
 declare global {
@@ -297,7 +298,7 @@ export function EventPage({
         total: typeof result.data.amount === "number" ? result.data.amount : groupConfirmation.total,
       });
     } catch (cause) {
-      setConfirmationPaymentError(cause instanceof Error ? cause.message : "PayPal could not confirm this payment. Please try again.");
+      setConfirmationPaymentError(callableMessage(cause, "PayPal could not confirm this payment. Please try again."));
     }
   };
 
@@ -325,7 +326,7 @@ export function EventPage({
         amount: typeof result.data.amount === "number" ? result.data.amount : registrationConfirmation.amount,
       });
     } catch (cause) {
-      setConfirmationPaymentError(cause instanceof Error ? cause.message : "PayPal could not confirm this payment. Please try again.");
+      setConfirmationPaymentError(callableMessage(cause, "PayPal could not confirm this payment. Please try again."));
     }
   };
 
