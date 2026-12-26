@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../lib/firebase"; // Uses existing functions export from lib/firebase.ts
-import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
 import {
   formatGroupAmount,
   formatKes,
@@ -15,6 +14,7 @@ import {
   tierUsd,
   type GroupCurrency,
 } from "../lib/racePricing";
+import {PHONE_MESSAGE, normalizePhoneNumber} from "../../functions/src/fieldValidation";
 import GroupParticipantRows, {
   emptyParticipantRow,
   type GroupFieldError,
@@ -101,11 +101,6 @@ export interface RegistrationConfirmation {
   feeKes: number;
 }
 
-/** A submitted registration waiting for its PayPal payment. */
-interface PendingPayPalPayment {
-  confirmation: RegistrationConfirmation;
-  amountUsd: number;
-}
 
 /** Individual entry, or a group of 5 to 50 paying once with the discount. */
 export type RegistrationMode = "individual" | "group";
@@ -123,10 +118,6 @@ interface RegisterGroupResponse {
   duplicateSubmission?: boolean;
 }
 
-/** A saved group that still has to be paid for. */
-interface PendingGroupPayment {
-  confirmation: GroupConfirmation;
-}
 
 /** A saved group, as the confirmation screen shows it. */
 export interface GroupConfirmation {
@@ -227,7 +218,6 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       emptyParticipantRow(initialCategory, initialTier as GroupTier)),
   );
   const [fieldErrors, setFieldErrors] = useState<GroupFieldError[]>([]);
-  const [pendingGroup, setPendingGroup] = useState<PendingGroupPayment | null>(null);
   /*
    * One id per filled-in form. The server returns the original group for a
    * repeat of the same id, so a double-click or a retry cannot create a
@@ -235,8 +225,6 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
    */
   const submissionId = useRef<string>(createSubmissionId());
 
-  const [pendingPayPal, setPendingPayPal] = useState<PendingPayPalPayment | null>(null);
-  const [paymentError, setPaymentError] = useState("");
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState("");
@@ -284,33 +272,14 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
   }, [turnstileSiteKey]);
 
   /*
-   * The dialog scrolls, and submitting happens at its foot. Without this the
-   * payment step would open already scrolled to the bottom, with the heading
-   * and the amount above the fold. Scroll whichever ancestor is doing the
-   * scrolling back to the top whenever the step changes.
+   * There is no payment step inside the dialog any more: both rails close it
+   * and hand over to the confirmation view, which carries the reference, the
+   * amount and, for PayPal, the pay button. So the dialog is never holding a
+   * saved-but-unpaid registration that closing it could lose.
    */
   useEffect(() => {
-    let element: HTMLElement | null = stepRef.current;
-    while (element) {
-      const overflowY = window.getComputedStyle(element).overflowY;
-      if ((overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight) {
-        element.scrollTop = 0;
-        return;
-      }
-      element = element.parentElement;
-    }
-  }, [pendingPayPal]);
-
-  /*
-   * Tell the dialog when the payment step is open, so that closing the dialog
-   * without paying can show the participant their reference and how to pay,
-   * rather than dropping a saved but unpaid registration silently. Deliberately
-   * no cleanup on unmount: the dialog replaces this form with that notice, and
-   * a cleanup call would wipe the very thing it needs to show.
-   */
-  useEffect(() => {
-    onPaymentStepChange?.(pendingPayPal ? pendingPayPal.confirmation : null);
-  }, [pendingPayPal]);
+    onPaymentStepChange?.(null);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -327,6 +296,16 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
     }
     if (!turnstileToken) {
       setError("Complete the spam protection check before submitting.");
+      return;
+    }
+    /*
+     * The same rule the server applies, run here so a number that cannot
+     * receive M-Pesa is caught before a round trip rather than after one.
+     */
+    try {
+      normalizePhoneNumber(formData.phone);
+    } catch {
+      setError(PHONE_MESSAGE);
       return;
     }
     setLoading(true);
@@ -381,16 +360,13 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       };
 
       /*
-       * The registration is saved either way. A PayPal participant now pays in
-       * this same dialog; the entry stays pending until the capture verifies,
-       * so closing the dialog costs them nothing but the payment.
+       * The registration is saved on both rails, so both leave by the same
+       * door: the dialog closes and the confirmation view takes over. For a
+       * PayPal entry that view carries the amount and the pay button at the
+       * top and becomes the receipt once the capture verifies, so there is
+       * no second payment screen inside the dialog to get stranded on.
        */
-      if (payingWithPayPal) {
-        setPendingPayPal({ confirmation, amountUsd });
-        setPaymentError("");
-      } else {
-        onRegistered?.(confirmation);
-      }
+      onRegistered?.(confirmation);
       setFormData({
         fullName: "", age: "", gender: "", category: "21KM Half Marathon", registrationTier: "Regular", email: "", phone: "",
         agreedToTerms: false, optInMarketing: false, guardianName: "",
@@ -440,6 +416,29 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
     }
     if (!turnstileToken) {
       setError("Complete the spam protection check before submitting.");
+      return;
+    }
+    /*
+     * Phone numbers are checked here against the server's own rule, and
+     * every bad row is reported at once rather than one per submission.
+     */
+    const phoneFaults: GroupFieldError[] = [];
+    try {
+      normalizePhoneNumber(groupData.contactPhone);
+    } catch {
+      phoneFaults.push({index: null, field: "contactPhone", message: PHONE_MESSAGE});
+    }
+    participantRows.forEach((row, index) => {
+      if (row.phone.trim() === "") return;
+      try {
+        normalizePhoneNumber(row.phone);
+      } catch {
+        phoneFaults.push({index, field: "contactPhone", message: PHONE_MESSAGE});
+      }
+    });
+    if (phoneFaults.length > 0) {
+      setFieldErrors(phoneFaults);
+      setError("Please check the highlighted phone numbers.");
       return;
     }
     setLoading(true);
@@ -495,12 +494,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       // A new id, so the next group the contact enters is a new submission.
       submissionId.current = createSubmissionId();
 
-      if (result.data.paymentMethod === "paypal") {
-        setPendingGroup({ confirmation });
-        setPaymentError("");
-      } else {
-        onGroupRegistered?.(confirmation);
-      }
+      onGroupRegistered?.(confirmation);
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } catch (cause) {
@@ -519,206 +513,6 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       setLoading(false);
     }
   };
-
-  const handleCreateGroupPayPalOrder = async (): Promise<string> => {
-    if (!functions || !pendingGroup) throw new Error("PayPal checkout is unavailable right now.");
-    setPaymentError("");
-    const startOrder = httpsCallable<{ groupId: string }, StartPayPalOrderResponse>(
-      functions,
-      "startRacePayPalOrder",
-    );
-    const result = await startOrder({ groupId: pendingGroup.confirmation.groupId });
-    return result.data.orderId;
-  };
-
-  const handleGroupPayPalApproval = async (data: { orderID: string }) => {
-    if (!functions || !pendingGroup) return;
-    setPaymentError("");
-    try {
-      const captureOrder = httpsCallable<
-        { groupId: string; orderId: string },
-        CapturePayPalOrderResponse
-      >(functions, "captureRacePayPalOrder");
-      const result = await captureOrder({
-        groupId: pendingGroup.confirmation.groupId,
-        orderId: data.orderID,
-      });
-      onGroupRegistered?.({
-        ...pendingGroup.confirmation,
-        paymentStatus: result.data.paymentStatus,
-        paymentReceipt: result.data.paymentReceipt,
-        currency: "USD",
-        total: typeof result.data.amount === "number" ? result.data.amount : pendingGroup.confirmation.total,
-      });
-      setPendingGroup(null);
-    } catch (cause) {
-      console.error("PayPal group capture error:", cause);
-      setPaymentError(cause instanceof Error ?
-        cause.message :
-        "PayPal could not confirm this payment. Please try again.");
-    }
-  };
-
-  const handleCreatePayPalOrder = async (): Promise<string> => {
-    if (!functions || !pendingPayPal) throw new Error("PayPal checkout is unavailable right now.");
-    setPaymentError("");
-    const startOrder = httpsCallable<{ registrationId: string }, StartPayPalOrderResponse>(
-      functions,
-      "startRacePayPalOrder",
-    );
-    const result = await startOrder({ registrationId: pendingPayPal.confirmation.registrationId });
-    return result.data.orderId;
-  };
-
-  const handlePayPalApproval = async (data: { orderID: string }) => {
-    if (!functions || !pendingPayPal) return;
-    setPaymentError("");
-    try {
-      const captureOrder = httpsCallable<
-        { registrationId: string; orderId: string },
-        CapturePayPalOrderResponse
-      >(functions, "captureRacePayPalOrder");
-      const result = await captureOrder({
-        registrationId: pendingPayPal.confirmation.registrationId,
-        orderId: data.orderID,
-      });
-      /*
-       * Only the server's verified capture marks a registration paid, and only
-       * the amount it reports is shown. Nothing here decides either.
-       */
-      onRegistered?.({
-        ...pendingPayPal.confirmation,
-        paymentStatus: result.data.paymentStatus,
-        paymentReceipt: result.data.paymentReceipt,
-        currency: "USD",
-        amount: typeof result.data.amount === "number" ? result.data.amount : pendingPayPal.amountUsd,
-      });
-      setPendingPayPal(null);
-    } catch (cause) {
-      console.error("PayPal race capture error:", cause);
-      setPaymentError(cause instanceof Error ?
-        cause.message :
-        "PayPal could not confirm this payment. Please try again.");
-    }
-  };
-
-  const handlePayPalError = (cause: unknown) => {
-    console.error("PayPal checkout error:", cause);
-    setPaymentError("PayPal checkout could not start. Please try again, or contact the Foundation with your registration reference.");
-  };
-
-  /*
-   * The payment step. The registration already exists and is pending, so this
-   * is only about paying for it: the form fields are gone and the reference is
-   * shown first, in case the participant leaves to pay another way.
-   */
-  /*
-   * The group payment step. The group is already saved, so a cancelled or
-   * failed PayPal attempt costs nothing: this screen stays, the group keeps
-   * its reference, and the button can simply be pressed again. The
-   * participants are never re-entered.
-   */
-  if (pendingGroup) {
-    const { confirmation } = pendingGroup;
-    return (
-      <div className="w-full" ref={stepRef}>
-        <div className="relative mb-6 px-6 md:px-8">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
-            <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Group saved</span>
-          </div>
-          <h2 className="mt-3 text-2xl font-black tracking-tight text-slate-900 md:text-3xl">
-            Pay for your group
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Reference: <strong>{confirmation.groupReference}</strong>. Keep this. Every place is saved and stays pending until this payment is confirmed.
-          </p>
-        </div>
-
-        <div className="space-y-4 px-6 pb-6 md:px-8 md:pb-8">
-          <div className="space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>Subtotal ({confirmation.participants.length} participants)</span>
-              <span className="font-medium text-slate-900">{formatGroupAmount("USD", confirmation.subtotal)}</span>
-            </div>
-            <div className="flex justify-between text-emerald-700">
-              <span>Group discount ({groupDiscountPercent()}%)</span>
-              <span className="font-medium">−{formatGroupAmount("USD", confirmation.discount)}</span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200 pt-1.5 font-bold text-slate-900">
-              <span>Amount due</span>
-              <span>{formatGroupAmount("USD", confirmation.total)}</span>
-            </div>
-          </div>
-
-          <p className="text-xs text-slate-500">
-            Charged in US dollars, once, for the whole group. You can pay with your PayPal account or an available card at checkout.
-          </p>
-
-          {paymentError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
-
-          <PayPalCheckoutButton
-            createOrder={handleCreateGroupPayPalOrder}
-            onApprove={handleGroupPayPalApproval}
-            onError={handlePayPalError}
-          />
-
-          <button
-            type="button"
-            onClick={() => onGroupRegistered?.(confirmation)}
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-          >
-            Pay later — show my group details
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (pendingPayPal) {
-    const { confirmation, amountUsd } = pendingPayPal;
-    return (
-      <div className="w-full" ref={stepRef}>
-        <div className="relative mb-6 px-6 md:px-8">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
-            <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Registration saved</span>
-          </div>
-          <h2 className="mt-3 text-2xl font-black tracking-tight text-slate-900 md:text-3xl">
-            Pay your {confirmation.tier} entry fee
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Reference: <strong>{confirmation.registrationId}</strong>. Keep this. Your place is saved and stays pending until this payment is confirmed.
-          </p>
-        </div>
-
-        <div className="space-y-4 px-6 pb-6 md:px-8 md:pb-8">
-          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
-            <div className="flex justify-between text-slate-600">
-              <span>{confirmation.category}</span>
-              <span className="font-semibold text-slate-900">{confirmation.tier}</span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200 pt-2 font-bold text-slate-900">
-              <span>Amount due</span>
-              <span>{formatUsdAmount(amountUsd)}</span>
-            </div>
-          </div>
-
-          <p className="text-xs text-slate-500">
-            Charged in US dollars. You can pay with your PayPal account or an available card at checkout.
-          </p>
-
-          {paymentError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{paymentError}</p>}
-
-          <PayPalCheckoutButton
-            createOrder={handleCreatePayPalOrder}
-            onApprove={handlePayPalApproval}
-            onError={handlePayPalError}
-          />
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="w-full" ref={stepRef}>
@@ -896,7 +690,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               value={formData.phone}
               onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
               className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
-              placeholder="+254 700 000 000"
+              placeholder="0712345678"
             />
           </div>
         </div>
@@ -1120,7 +914,6 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                   aria-pressed={paymentMethod === option}
                   onClick={() => {
                     setPaymentMethod(option);
-                    setPaymentError("");
                   }}
                   className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${paymentMethod === option ? "bg-[#2C6E9E] text-white" : "bg-white text-[#2C6E9E] hover:bg-[#F1F4F7]"}`}
                 >

@@ -72,16 +72,55 @@ export function normalizeEmailAddress(value: unknown): string {
  * @param {unknown} value The untrusted value.
  * @return {string} The validated phone number.
  */
+export const PHONE_MESSAGE =
+  "Enter a Kenyan mobile number like 0712345678 or 0112345678, " +
+  "or an international number starting with + and its country code.";
+
+/**
+ * Validates a phone number and stores it in one shape.
+ *
+ * The old rule accepted any seven to fifteen digits, which let a landline
+ * fragment such as 86866585 through. A registration is matched to an M-Pesa
+ * payment by the payer's number, so a number that cannot receive M-Pesa is
+ * worse than no number: it looks usable and is not.
+ *
+ * Kenyan mobile numbers are the 07 and 01 prefixes, nine digits after the
+ * country code. They are stored as +254…, the form the M-Pesa statement
+ * shows, so 0712345678, 254712345678 and +254 712 345 678 cannot be filed
+ * as three different people.
+ *
+ * Anything outside Kenya must carry its own country code behind a +, which
+ * is the only way to tell a foreign number from a mistyped local one.
+ * @param {unknown} value The untrusted value.
+ * @return {string} The number in +2547…, +2541… or +<country code>… form.
+ */
 export function normalizePhoneNumber(value: unknown): string {
   if (typeof value !== "string") {
-    throw new FieldValidationError("Please enter a valid phone number.");
+    throw new FieldValidationError(PHONE_MESSAGE);
   }
-  const phone = value.trim();
-  const digitCount = phone.replace(/\D/g, "").length;
-  if (!/^[+0-9() .-]{7,24}$/.test(phone) || digitCount < 7 || digitCount > 15) {
-    throw new FieldValidationError("Please enter a valid phone number.");
+  // Spaces, brackets, dots and dashes are how people write numbers, not
+  // part of them. Everything else is rejected rather than stripped.
+  const cleaned = value.trim().replace(/[() .\-\u2010-\u2015]/g, "");
+  if (!/^\+?[0-9]+$/.test(cleaned)) {
+    throw new FieldValidationError(PHONE_MESSAGE);
   }
-  return phone;
+
+  const kenyanLocal = /^0([17][0-9]{8})$/.exec(cleaned);
+  if (kenyanLocal) return `+254${kenyanLocal[1]}`;
+
+  const kenyanFull = /^(?:\+?254)([17][0-9]{8})$/.exec(cleaned);
+  if (kenyanFull) return `+254${kenyanFull[1]}`;
+
+  // A number that starts 0 or 254 and reached here is a malformed Kenyan
+  // one, not an international number, so it is refused rather than kept.
+  if (/^(?:0|\+?254)/.test(cleaned)) {
+    throw new FieldValidationError(PHONE_MESSAGE);
+  }
+
+  const international = /^\+([1-9][0-9]{7,14})$/.exec(cleaned);
+  if (international) return `+${international[1]}`;
+
+  throw new FieldValidationError(PHONE_MESSAGE);
 }
 
 /** The message shown when an M-Pesa confirmation code is not valid. */
