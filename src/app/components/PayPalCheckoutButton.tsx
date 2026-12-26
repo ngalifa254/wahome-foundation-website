@@ -66,6 +66,11 @@ export default function PayPalCheckoutButton({
   const pendingAutoScrollRef = useRef(false);
   const autoScrollTimeoutRef = useRef<number | null>(null);
   const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID;
+  /*
+   * The local fake stands in for PayPal's hosted window. import.meta.env.DEV
+   * is false in every production build, so this branch is not merely unused
+   * there — it is compiled out, and the fake window never ships.
+   */
 
   useEffect(() => {
     callbacksRef.current = {createOrder, onApprove, onError};

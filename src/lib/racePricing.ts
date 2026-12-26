@@ -14,9 +14,48 @@ import {
   getRaceTierPricing,
   type PaidRaceTier,
 } from "../../functions/src/racePricing";
+import {
+  RACE_GROUP_CONFIG,
+  groupDiscountPercent,
+  priceGroup,
+  type GroupCurrency,
+} from "../../functions/src/raceGroupPricing";
 
 export { RACE_REGISTRATION_PRICING, getRaceTierPricing };
 export type { PaidRaceTier };
+
+/*
+ * The group rules and the group discount come from the same server module the
+ * Cloud Functions use, so the subtotal, discount and total a visitor sees are
+ * worked out by the very code that will charge them. The form never does this
+ * arithmetic itself.
+ */
+export { RACE_GROUP_CONFIG, groupDiscountPercent, priceGroup };
+export type { GroupCurrency };
+
+/** A priced group, ready to show in the live summary. */
+export interface GroupSummary {
+  subtotal: number;
+  discount: number;
+  total: number;
+  shares: number[];
+}
+
+/**
+ * Prices a list of tiers for the rail the visitor has chosen.
+ * Rows with no tier chosen yet are skipped, so the summary stays live
+ * while the form is still being filled in.
+ */
+export function summariseGroup(tiers: string[], currency: GroupCurrency): GroupSummary {
+  const priced = tiers.filter((tier) => Boolean(getRaceTierPricing(tier)));
+  if (priced.length === 0) return { subtotal: 0, discount: 0, total: 0, shares: [] };
+  return priceGroup(priced, currency);
+}
+
+/** Formats an amount in the currency of the chosen rail. */
+export function formatGroupAmount(currency: GroupCurrency, amount: number): string {
+  return currency === "USD" ? formatUsdAmount(amount) : formatKes(amount);
+}
 
 /** Every tier a participant can pay for, in the order the page lists them. */
 export const PAID_RACE_TIERS: readonly PaidRaceTier[] = ["Regular", "VIP", "VVIP"];

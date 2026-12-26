@@ -20,7 +20,14 @@
 .run-payment-instructions { margin:22px 0 0 38px; border:1px solid #d8e5eb; border-radius:10px; background:#fff; padding:20px; }
 .run-payment-instructions h3 { margin:0 0 3px; color:var(--ink); font-size:18px; }
 .run-payment-amount { margin:0 0 12px; color:#1e5f32; font-size:22px; font-weight:700; }
-.run-payment-instructions ol { display:grid; gap:7px; margin:0; padding-left:20px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
+/*
+ * These lists stay block-level list items on purpose. Laying an <ol> out as
+ * a grid turns its children into grid items, which drops the numbers the
+ * steps are read by, so the spacing comes from margins instead.
+ */
+.run-payment-instructions ol { margin:0; padding-left:22px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; list-style:decimal outside; }
+.run-payment-instructions ol li + li { margin-top:7px; }
+.run-payment-instructions ol li::marker { color:var(--ink); font-weight:600; }
 .run-payment-instructions li strong { color:var(--ink); }
 .run-payment-pending { margin:14px 0 0; color:#526778; font-size:var(--type-caption); line-height:1.6; }
 .run-student-confirmation { margin:20px 0 0 38px; }
@@ -191,3 +198,88 @@
   .run-category-grid { grid-template-columns:1fr; }
   .run-category-grid article { min-height:190px; }
 }
+
+/*
+ * The group confirmation panel. This screen is the receipt a group contact
+ * keeps: no email is necessarily sent, so it has to be readable, copyable and
+ * printable on its own.
+ */
+/* Numbered, so a contact can count the group off against their own list. */
+.run-group-participants { margin:0 0 16px; padding-left:22px; color:var(--quiet); font-size:var(--type-small); line-height:1.6; list-style:decimal outside; }
+.run-group-participants li + li { margin-top:5px; }
+.run-group-participants li::marker { color:var(--ink); font-weight:600; }
+.run-group-participants li strong { color:var(--ink); }
+
+/*
+ * Body copy inside the panel reads at the same size and colour as the
+ * numbered steps beside it. Without this it falls back to the browser's
+ * default and sits noticeably larger and darker than everything around it.
+ */
+.run-payment-instructions .run-group-body { margin:14px 0 0; color:var(--quiet); font-size:var(--type-small); line-height:1.6; }
+.run-payment-instructions .run-group-body strong { color:var(--ink); }
+
+/* A heading that follows other content needs room above it. */
+.run-payment-instructions h3 + * { margin-top:0; }
+.run-payment-instructions .run-group-subheading,
+.run-payment-instructions > h3:not(:first-child) { margin-top:26px; }
+.run-group-outcome .run-payment-instructions + .run-payment-instructions { margin-top:18px; }
+
+/*
+ * The confirmation heading takes focus when the panel appears, so a keyboard
+ * or screen-reader user lands on it instead of back where the dialog was.
+ * Only a keyboard user sees the ring; the programmatic focus itself is silent.
+ */
+.run-confirmation-heading h2:focus { outline:none; }
+.run-confirmation-heading h2:focus-visible { outline:2px solid #2C6E9E; outline-offset:4px; border-radius:3px; }
+.run-group-totals { display:grid; gap:6px; margin:0 0 16px; }
+.run-group-totals > div { display:flex; justify-content:space-between; gap:16px; color:var(--quiet); font-size:var(--type-small); }
+.run-group-totals dt { margin:0; }
+.run-group-totals dd { margin:0; color:var(--ink); font-weight:600; }
+.run-group-total-row { border-top:1px solid #d8e5eb; padding-top:6px; }
+.run-group-total-row dt,
+.run-group-total-row dd { color:var(--ink); font-weight:700; }
+.run-group-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-left:38px; }
+.run-group-actions .run-confirmation-dismiss { margin-left:0; }
+.run-group-action { display:inline-flex; align-items:center; gap:7px; min-height:40px; border:1px solid #aac4d2; border-radius:7px; background:#fff; padding:9px 16px; color:#1e5274; font:700 var(--type-caption) 'Montserrat',Arial,sans-serif; cursor:pointer; }
+.run-group-action:hover { background:#f1f6f9; }
+
+@media (max-width:640px) {
+  .run-group-actions { margin-left:0; }
+  .run-group-outcome .run-payment-instructions { margin-left:0; }
+  .run-group-outcome .run-confirmation-dismiss { margin-left:0; }
+}
+
+/*
+ * Printing a group's details prints the panel and nothing else: a contact
+ * taking this to a bank or an office does not want the site around it.
+ */
+@media print {
+  body:has(.run-group-outcome) > *:not(:has(.run-group-outcome)) { display:none !important; }
+  .run-group-outcome { margin:0; padding:0; }
+  .run-group-actions { display:none !important; }
+  .run-group-outcome .run-payment-instructions { margin-left:0; border:0; padding:0; }
+  .run-group-outcome .run-confirmation-heading svg { display:none; }
+}
+
+/*
+ * The confirmation view. It replaces the event page rather than sitting
+ * under the hero, so the reference and the amount are the first things on
+ * screen at any width, with no scrolling and nothing to scroll past.
+ */
+.run-confirmation-page { padding-block: 34px 72px; background: #fff; }
+.run-confirmation-page .run-registration-confirmation { margin: 0; }
+.run-confirmation-page .run-confirmation-heading h2 { margin-top: 2px; }
+/*
+ * The site gives every section on an inner page 65px of vertical padding,
+ * which on this page opened a blank band above each payment block. The
+ * confirmation view does its own spacing, so the inherited padding goes.
+ */
+.run-confirmation-page .run-payment-instructions { padding: 20px; }
+@media (max-width: 640px) { .run-confirmation-page .run-payment-instructions { padding: 15px; } }
+.run-payment-error { margin: 12px 0; border-radius: 10px; background: #fdecec; padding: 10px 12px; color: #a32020; font-size: var(--type-small); line-height: 1.55; }
+.run-pay-now { border-color: #bcd9c7; background: #f6fbf8; }
+
+@media (max-width: 640px) {
+  .run-confirmation-page { padding-block: 20px 44px; }
+}
+

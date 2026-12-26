@@ -162,3 +162,66 @@
 :root.admin-theme a.focus-visible\:ring-2:focus-visible {
   outline: none;
 }
+
+/*
+ * Race Register money tiles and the group view.
+ *
+ * Four tiles, deliberately side by side and equal: money received and money
+ * pending are different facts, and the layout should not imply they add up.
+ */
+.admin-money-tiles { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); margin:12px 0 10px; }
+.admin-money-tile { display:flex; flex-direction:column; gap:3px; border:1px solid hsl(var(--border)); border-radius:10px; background:hsl(var(--card)); padding:14px 16px; }
+.admin-money-label { color:hsl(var(--muted-foreground)); font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+.admin-money-figure { color:hsl(var(--foreground)); font-size:20px; font-weight:700; line-height:1.25; }
+.admin-money-note { color:hsl(var(--muted-foreground)); font-size:12px; line-height:1.45; }
+
+.admin-group-figures { display:grid; gap:4px; margin:0; }
+.admin-group-figures > div { display:flex; justify-content:space-between; gap:12px; font-size:12px; }
+.admin-group-figures dt { margin:0; color:hsl(var(--muted-foreground)); }
+.admin-group-figures dd { margin:0; color:hsl(var(--foreground)); font-weight:600; text-align:right; word-break:break-word; }
+.admin-group-total { border-top:1px solid hsl(var(--border)); padding-top:4px; }
+.admin-group-total dt, .admin-group-total dd { font-weight:700; }
+.admin-group-badge { display:inline-block; border-radius:4px; background:hsl(var(--muted)); padding:0 5px; color:hsl(var(--muted-foreground)); font-size:10px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; }
+
+@media (max-width:640px) {
+  .admin-money-tiles { grid-template-columns:1fr; }
+}
+
+/*
+ * The groups table.
+ *
+ * One row per group, pending first, opening in place. A group is a single
+ * payment, so it gets a single row and a single action; the cards and the
+ * warning band this replaces said the same things twice and pushed the
+ * table itself off the screen.
+ */
+.admin-group-row { cursor: pointer; }
+.admin-group-row:hover > td { background: hsl(var(--muted) / 0.5); }
+.admin-group-row[aria-expanded="true"] > td { background: hsl(var(--muted) / 0.6); }
+.admin-group-detail-row > td { background: hsl(var(--muted) / 0.3); padding: 0; }
+.admin-group-detail { display: grid; gap: 24px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, auto); padding: 18px 16px; }
+.admin-group-detail > div { min-width: 0; }
+.admin-group-detail .admin-group-members { margin-bottom: 0; }
+.admin-group-clash-note { margin: 10px 0 0; color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.5; }
+.admin-group-detail-actions { display: grid; align-content: start; gap: 6px; }
+.admin-group-detail-actions button { justify-content: flex-start; white-space: nowrap; }
+
+/* The participant list inside the group confirmation window. */
+.admin-group-members-title { margin: 0 0 8px; color: hsl(var(--foreground)); font-size: 12px; font-weight: 600; }
+.admin-group-members { margin: 0 0 16px; padding-left: 20px; list-style: decimal outside; }
+.admin-group-members li + li { margin-top: 6px; }
+.admin-group-members li { color: hsl(var(--muted-foreground)); font-size: 12px; }
+.admin-group-members li::marker { color: hsl(var(--foreground)); font-weight: 600; }
+.admin-group-member-name { color: hsl(var(--foreground)); font-weight: 500; }
+.admin-group-member-meta { margin-left: 8px; color: hsl(var(--muted-foreground)); font-size: 11px; }
+
+/* A labelled field inside a dialog. */
+.admin-field-block { display: grid; gap: 4px; margin: 0 0 16px; }
+.admin-field-help { color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.5; }
+.admin-text-input { width: 100%; min-height: 36px; border: 1px solid hsl(var(--border)); border-radius: 7px; background: hsl(var(--background)); padding: 7px 10px; color: hsl(var(--foreground)); font-size: 13px; letter-spacing: .04em; }
+.admin-text-input:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .admin-group-detail { grid-template-columns: 1fr; gap: 16px; padding: 14px 12px; }
+  .admin-group-detail-actions button { width: 100%; }
+}
