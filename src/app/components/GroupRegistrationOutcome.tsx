@@ -23,12 +23,14 @@ export default function GroupRegistrationOutcome({
   onCreateOrder,
   onApproveOrder,
   paymentError,
+  onPaymentError,
 }: {
   confirmation: GroupConfirmation;
   onDone: () => void;
   onCreateOrder?: () => Promise<string>;
   onApproveOrder?: (data: { orderID: string }) => Promise<void>;
   paymentError?: string;
+  onPaymentError?: (error: unknown) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const paid = confirmation.paymentStatus === "verified";
@@ -95,7 +97,7 @@ export default function GroupRegistrationOutcome({
     </> : canPayHere ? <>
       <p className="run-group-body">Charged once, in US dollars, for the whole group. Every place is confirmed as soon as the payment clears.</p>
       {paymentError && <p role="alert" className="run-payment-error">{paymentError}</p>}
-      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} />
+      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} onError={onPaymentError ?? (() => {})} />
       <p className="run-payment-pending">The group stays pending until this payment is confirmed. Keep reference <strong>{confirmation.groupReference}</strong> for your records.</p>
     </> : awaitingMpesa ? <>
       <ol className="run-payment-steps">

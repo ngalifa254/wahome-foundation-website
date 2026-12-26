@@ -166,12 +166,13 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
  * Paybill payment, and a free school entry. Only the server marks an entry
  * paid, so "confirmed" here can only follow a capture it verified.
  */
-function RegistrationOutcome({ confirmation, onDone, onCreateOrder, onApproveOrder, paymentError }: {
+function RegistrationOutcome({ confirmation, onDone, onCreateOrder, onApproveOrder, paymentError, onPaymentError }: {
   confirmation: RegistrationConfirmation;
   onDone: () => void;
   onCreateOrder?: () => Promise<string>;
   onApproveOrder?: (data: { orderID: string }) => Promise<void>;
   paymentError?: string;
+  onPaymentError?: (error: unknown) => void;
 }) {
   /*
    * An M-Pesa entry is saved but not paid, and the heading says so rather
@@ -190,7 +191,7 @@ function RegistrationOutcome({ confirmation, onDone, onCreateOrder, onApproveOrd
       <p className="run-payment-amount">{formatUsdAmount(confirmation.amount)}</p>
       <p className="run-group-body">Charged once, in US dollars. Your place is confirmed as soon as the payment clears.</p>
       {paymentError && <p role="alert" className="run-payment-error">{paymentError}</p>}
-      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} />
+      <PayPalCheckoutButton createOrder={onCreateOrder!} onApprove={onApproveOrder!} onError={onPaymentError ?? (() => {})} />
     </div>}
     {confirmation.paymentStatus === "verified" ? <div className="run-payment-instructions">
       <h3>Payment confirmed</h3>
@@ -264,6 +265,21 @@ export function EventPage({
     setGroupConfirmation(null);
     setConfirmationPaymentError("");
     window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  /*
+   * A failure inside PayPal's own button, before any call of ours is made:
+   * the SDK failing to load, or the buyer's window being closed on it. It
+   * shows where every other payment error on this screen shows, rather
+   * than only in the console, because the registration is saved and the
+   * person needs to know they can still pay.
+   */
+  const handlePaymentSdkError = (error: unknown) => {
+    console.error("PayPal checkout error:", error);
+    setConfirmationPaymentError(callableMessage(
+      error,
+      "PayPal could not be reached. Your registration is saved — you can try again, or switch to M-Pesa.",
+    ));
   };
 
   /*
@@ -425,6 +441,7 @@ export function EventPage({
             onCreateOrder={handleCreateGroupOrder}
             onApproveOrder={handleApproveGroupOrder}
             paymentError={confirmationPaymentError}
+            onPaymentError={handlePaymentSdkError}
           />
         ) : registrationConfirmation ? (
           <RegistrationOutcome
@@ -433,6 +450,7 @@ export function EventPage({
             onCreateOrder={handleCreateIndividualOrder}
             onApproveOrder={handleApproveIndividualOrder}
             paymentError={confirmationPaymentError}
+            onPaymentError={handlePaymentSdkError}
           />
         ) : null}
       </section>
