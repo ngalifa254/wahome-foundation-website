@@ -350,7 +350,26 @@ export const registerEvent = onCall({
     await verifyTurnstile(token, secret, "event_registration", typeof originHeader === "string" ? originHeader : undefined);
   }
 
-  const registration = await db.collection("eventRegistrations").add({
+  /*
+   * One id per filled-in form, so a retry is not a second registration.
+   *
+   * A submission that times out or loses its connection has very often
+   * already been written: the browser simply never heard. Without this,
+   * pressing the button again entered the same person twice, which the
+   * group path has guarded against since it was built and the individual
+   * path did not. A guard document created inside the transaction makes
+   * the repeat return the original registration instead.
+   *
+   * An older browser that sends no id still registers; it just gets no
+   * protection, exactly as before.
+   */
+  const submissionId = typeof data.submissionId === "string" &&
+    data.submissionId.trim().length > 0 &&
+    data.submissionId.trim().length <= 100 ?
+    data.submissionId.trim() :
+    "";
+
+  const registrationFields = {
     eventSlug,
     submittedAt: FieldValue.serverTimestamp(),
     participantName,
@@ -379,16 +398,43 @@ export const registerEvent = onCall({
     paymentMethod,
     paymentProvider: null,
     paidAt: null,
-  });
+  };
 
-  return {
-    registrationId: registration.id,
+  const result = {
     paymentStatus: "pending" as const,
     feeKes: tierFeeKes,
     paymentMethod,
     currency: paymentCurrency,
     amount: paymentAmount,
   };
+
+  if (!submissionId) {
+    const registration = await db.collection("eventRegistrations")
+      .add(registrationFields);
+    return {registrationId: registration.id, ...result};
+  }
+
+  const submissionRef = db.collection("raceRegistrationSubmissions")
+    .doc(submissionId);
+  const registrationRef = db.collection("eventRegistrations").doc();
+  return await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(submissionRef);
+    // A replay of the same submission returns the entry it already made.
+    if (existing.exists) {
+      return {
+        registrationId: String(existing.data()?.registrationId || ""),
+        ...result,
+        duplicateSubmission: true,
+      };
+    }
+    transaction.set(registrationRef, registrationFields);
+    // create, not set: two submissions racing cannot both win.
+    transaction.create(submissionRef, {
+      registrationId: registrationRef.id,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return {registrationId: registrationRef.id, ...result};
+  });
 });
 
 /** Thrown inside the group transaction when a reference is already taken. */

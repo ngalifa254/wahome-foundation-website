@@ -15,6 +15,7 @@ import {
   type GroupCurrency,
 } from "../lib/racePricing";
 import {PHONE_MESSAGE, normalizePhoneNumber} from "../../functions/src/fieldValidation";
+import {registrationFailureMessage} from "../../functions/src/callableErrors";
 import GroupParticipantRows, {
   emptyParticipantRow,
   type GroupFieldError,
@@ -61,6 +62,7 @@ interface RegisterEventPayload {
   futureEventUpdates: boolean;
   paymentMethod: PaymentMethod;
   turnstileToken: string;
+  submissionId: string;
 }
 
 interface RegisterEventResponse {
@@ -224,6 +226,8 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
    * second group. A new id is minted only once a group is really saved.
    */
   const submissionId = useRef<string>(createSubmissionId());
+  // Its own id, so an individual retry is not a second person entered.
+  const individualSubmissionId = useRef<string>(createSubmissionId());
 
   const [loading, setLoading] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
@@ -337,6 +341,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         futureEventUpdates: formData.optInMarketing,
         paymentMethod: isBeneficiaryStudent ? "mpesa" : paymentMethod,
         turnstileToken,
+        submissionId: individualSubmissionId.current,
       });
 
       /*
@@ -373,11 +378,19 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
         guardianRelationship: "parent", guardianAuthorized: false,
         beneficiarySchoolName: "", schoolRepresentativeName: "",
       });
+      // A new id, so the next entry this visitor makes is a new person.
+      individualSubmissionId.current = createSubmissionId();
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } catch (cause) {
       console.error("Cloud function error:", cause);
-      setError(cause instanceof Error ? cause.message : "Registration failed. Please try again.");
+      /*
+       * The id is deliberately NOT renewed here. A failure may well have
+       * written the registration before the connection dropped, so the
+       * retry must carry the same id and be recognised as the same
+       * submission rather than entering the participant twice.
+       */
+      setError(registrationFailureMessage(cause, "Registration failed. Please try again."));
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } finally {
@@ -506,7 +519,7 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
       console.error("Group registration error:", cause);
       const details = (cause as { details?: { fieldErrors?: GroupFieldError[] } })?.details;
       if (Array.isArray(details?.fieldErrors)) setFieldErrors(details.fieldErrors);
-      setError(cause instanceof Error ? cause.message : "The group could not be registered. Please try again.");
+      setError(registrationFailureMessage(cause, "The group could not be registered. Please try again."));
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } finally {
