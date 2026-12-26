@@ -6,6 +6,8 @@ import { auth } from "../lib/adminAuth";
 import AdminReportsPage from "./AdminReportsPage";
 import {Pagination, paginateRows, type AdminPageSize} from "./components/admin/Pagination";
 import {useConfirm, type ConfirmRequest} from "./components/admin/ConfirmDialog";
+import {findGroupsSharingATotal, summariseRaceMoney} from "../../functions/src/raceRegisterTotals";
+import {groupDiscountPercent} from "../lib/racePricing";
 import PasswordInput from "./components/PasswordInput";
 import {SearchInput} from "./components/admin/SearchInput";
 import {SegmentedControl} from "./components/admin/SegmentedControl";
@@ -58,6 +60,41 @@ export interface Registration {
   paymentReceipt?: string;
   paymentError?: string;
   registrationStatus?: "active" | "cancelled";
+  /** The group this entry belongs to, if any. Actions key on this id. */
+  groupId?: string;
+  /** The short label staff and the contact quote. Never a lookup key. */
+  groupReference?: string;
+  memberStatus?: "active" | "withdrawn" | "";
+  /** Whether a withdrawn share stays in the money received. */
+  countsTowardMoney?: boolean;
+  mpesaTransactionCode?: string;
+  createdAt: string;
+}
+
+/** A group of 5 to 50 participants that pays once, with the discount. */
+export interface RaceGroup {
+  id: string;
+  groupReference: string;
+  groupName: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  participantCount: number;
+  withdrawnCount: number;
+  subtotal: number;
+  discount: number;
+  total: number;
+  currency: string;
+  paymentMethod: string;
+  paymentStatus: "verified" | "pending";
+  registrationStatus?: "active" | "cancelled";
+  mpesaTransactionCode?: string;
+  paymentReceipt?: string;
+  paypalOrderId?: string;
+  paypalCaptureId?: string;
+  paymentReconciliationRequired?: boolean;
+  paymentReconciliationReason?: string;
+  paymentError?: string;
   createdAt: string;
 }
 
@@ -333,6 +370,10 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>("all");
   const [pageSize, setPageSize] = useState<AdminPageSize>(25);
+  const [groups, setGroups] = useState<RaceGroup[]>([]);
+  const [groupFilter, setGroupFilter] = useState<string>("all");
+  const [groupActionError, setGroupActionError] = useState("");
+  const [busyGroupId, setBusyGroupId] = useState("");
   const [registrationPage, setRegistrationPage] = useState(1);
   const [sponsorPage, setSponsorPage] = useState(1);
   const [inquiryPage, setInquiryPage] = useState(1);
@@ -738,6 +779,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
   useEffect(() => {
     void loadRegistrations();
+    void loadGroups();
     void loadSponsors();
     void loadSponsorInquiries();
     void loadDonations();
@@ -815,6 +857,16 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   // Cancelled entries stay in Firestore for the record, but the dashboard hides
   // them: counts, tabs, the category summary and the Excel export all read this list.
   const activeRegistrations = registrations.filter((item) => item.registrationStatus !== "cancelled");
+
+  /*
+   * The money tiles. Summed over every record the server returned, never
+   * over the filtered or paginated view, so searching the table cannot
+   * change the totals. Confirmed and pending stay separate, and shillings
+   * are never added to dollars.
+   */
+  const moneyTotals = summariseRaceMoney(registrations);
+  const sharedTotals = findGroupsSharingATotal(groups);
+  const activeGroups = groups.filter((group) => group.registrationStatus !== "cancelled");
   const verifiedCount = activeRegistrations.filter(r => r.paymentStatus === 'verified').length;
   const pendingCount = activeRegistrations.filter(r => r.paymentStatus === 'pending').length;
   const registrationsByCategory = activeRegistrations.reduce<Record<string, {total: number; confirmed: number; pending: number}>>((counts, item) => {
@@ -1096,6 +1148,142 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     }
   };
 
+  /*
+   * The groups behind the grouped registrations. Loaded alongside them so
+   * the group view and the per-row badges always agree with the table.
+   */
+  const loadGroups = useCallback(async () => {
+    if (!functions) return;
+    try {
+      const list = httpsCallable<Record<string, never>, {groups: RaceGroup[]}>(functions, "listRaceGroups");
+      const result = await list({});
+      setGroups(result.data.groups ?? []);
+    } catch (cause) {
+      console.error("Could not load race groups", cause);
+    }
+  }, []);
+
+  const confirmGroupPayment = async (group: RaceGroup) => {
+    if (!functions) return;
+    setGroupActionError("");
+    const isMpesa = group.paymentMethod !== "paypal";
+    /*
+     * The Paybill account number is the same for every payer, so the
+     * confirmation code is the only thing tying a payment to this group.
+     * Staff are warned when another pending group is owed the same amount,
+     * because then the figure alone cannot tell them apart.
+     */
+    const clash = sharedTotals.get(group.id);
+    const code = isMpesa ? window.prompt(
+      [
+        `Confirm ${formatGroupMoney(group.currency, group.total)} for ${group.groupReference}?`,
+        "",
+        "Enter the 10-character M-Pesa confirmation code from the statement.",
+        clash && clash.length > 0 ?
+          `\nWarning: ${clash.join(", ")} ${clash.length === 1 ? "is" : "are"} also pending for the same amount. Check the payer phone and date before confirming.` :
+          "",
+      ].join("\n"),
+      "",
+    ) : "";
+    if (isMpesa && !code) return;
+    if (!isMpesa) {
+      const proceed = await confirm({
+        title: `Confirm payment for ${group.groupReference}?`,
+        body: `This confirms all ${group.participantCount} participants in this group.`,
+        confirmLabel: "Confirm payment",
+      });
+      if (!proceed) return;
+    }
+    setBusyGroupId(group.id);
+    try {
+      const call = httpsCallable<{groupId: string; mpesaTransactionCode?: string}, {paymentStatus: string; memberCount: number}>(functions, "confirmRaceGroup");
+      await call({groupId: group.id, mpesaTransactionCode: code || undefined});
+      await Promise.all([loadRegistrations(), loadGroups()]);
+    } catch (cause) {
+      setGroupActionError(cause instanceof Error ? cause.message : "Could not confirm this group.");
+    } finally {
+      setBusyGroupId("");
+    }
+  };
+
+  const cancelGroup = async (group: RaceGroup) => {
+    if (!functions) return;
+    setGroupActionError("");
+    const paid = group.paymentStatus === "verified";
+    const proceed = await confirm({
+      title: `Cancel group ${group.groupReference}?`,
+      body: paid ?
+        `This cancels all ${group.participantCount} participants. The ${formatGroupMoney(group.currency, group.total)} already paid stays in the money received and is not refunded here.` :
+        `This cancels all ${group.participantCount} participants. Nothing has been paid, so nothing is owed.`,
+      confirmLabel: "Cancel group",
+      destructive: true,
+    });
+    if (!proceed) return;
+    setBusyGroupId(group.id);
+    try {
+      const call = httpsCallable<{groupId: string}, {registrationStatus: string}>(functions, "cancelRaceGroup");
+      await call({groupId: group.id});
+      await Promise.all([loadRegistrations(), loadGroups()]);
+    } catch (cause) {
+      setGroupActionError(cause instanceof Error ? cause.message : "Could not cancel this group.");
+    } finally {
+      setBusyGroupId("");
+    }
+  };
+
+  /*
+   * Withdrawing one participant. The server previews the change first, and
+   * the dialog shows the old and the new total before anything is saved. The
+   * fingerprint from that preview is handed back on save, so if the group
+   * has moved on in the meantime nothing is written.
+   */
+  const withdrawMember = async (item: Registration) => {
+    if (!functions || !item.groupId) return;
+    setGroupActionError("");
+    setBusyGroupId(item.groupId);
+    try {
+      const previewCall = httpsCallable<{groupId: string; registrationId: string}, {
+        groupHasPaid: boolean; previousCount: number; newCount: number;
+        previousTotal: number; newTotal: number; currency: string;
+        fingerprint: string; groupReference: string; paymentMethod: string;
+      }>(functions, "previewRaceGroupWithdrawal");
+      const preview = (await previewCall({groupId: item.groupId, registrationId: item.id})).data;
+
+      const body = preview.groupHasPaid ?
+        [
+          `${item.fullName} leaves group ${preview.groupReference}, which has already paid.`,
+          `The group total stays ${formatGroupMoney(preview.currency, preview.previousTotal)} and their share stays in the money received, so the record still matches what was paid. Nothing is refunded.`,
+          `Participants: ${preview.previousCount} to ${preview.newCount}.`,
+        ].join("\n\n") :
+        [
+          `${item.fullName} leaves group ${preview.groupReference}, which has not paid yet.`,
+          `Total: ${formatGroupMoney(preview.currency, preview.previousTotal)} to ${formatGroupMoney(preview.currency, preview.newTotal)}. The ${groupDiscountPercent()}% group discount still applies.`,
+          `Participants: ${preview.previousCount} to ${preview.newCount}.`,
+          preview.paymentMethod === "paypal" ?
+            "Any PayPal order open for the old total will be released so it cannot be paid." :
+            "Check first that the contact has not already paid the old amount by M-Pesa. If they have, confirm the payment before withdrawing anyone.",
+        ].join("\n\n");
+
+      const proceed = await confirm({
+        title: `Withdraw ${item.fullName} from ${preview.groupReference}?`,
+        body,
+        confirmLabel: "Withdraw participant",
+        destructive: true,
+      });
+      if (!proceed) return;
+
+      const call = httpsCallable<{groupId: string; registrationId: string; fingerprint: string}, {participantCount: number}>(functions, "withdrawRaceGroupMember");
+      await call({groupId: item.groupId, registrationId: item.id, fingerprint: preview.fingerprint});
+      await Promise.all([loadRegistrations(), loadGroups()]);
+    } catch (cause) {
+      // A stale preview is not an error the admin caused: say what to do.
+      const message = cause instanceof Error ? cause.message : "Could not withdraw this participant.";
+      setGroupActionError(message);
+    } finally {
+      setBusyGroupId("");
+    }
+  };
+
   const filteredData = activeRegistrations.filter((item) => {
     const matchesSearch =
       item.fullName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -1109,6 +1297,11 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     const matchesCategory =
       selectedCategory === "all" ? true : item.category === selectedCategory;
 
+    const matchesGroup =
+      groupFilter === "all" ? true :
+        groupFilter === "none" ? !item.groupId :
+          item.groupId === groupFilter;
+
     /*
      * School entries are matched by their own label rather than by fee, so a
      * free entry is never mistaken for an unpaid M-Pesa one.
@@ -1117,7 +1310,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       paymentMethodFilter === "all" ? true :
         paymentMethodLabel(item.paymentMethod) === paymentMethodFilter;
 
-    return matchesSearch && matchesTab && matchesCategory && matchesPaymentMethod;
+    return matchesSearch && matchesTab && matchesCategory && matchesPaymentMethod && matchesGroup;
   });
 
   const searchedDonations = donations.filter((item) => {
@@ -1144,18 +1337,6 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
    * Free beneficiary-school entries are not revenue, so they are left out.
    * Cancelled entries are already excluded by activeRegistrations.
    */
-  const registrationFeeTotals = filteredData
-    .filter((item) => item.paymentStatus === "verified")
-    .reduce<Record<string, {amount: number; count: number}>>((totals, item) => {
-      const amount = typeof item.amount === "number" ? item.amount : item.feeKes ?? 0;
-      if (!Number.isFinite(amount) || amount <= 0) return totals;
-      const currency = item.currency || "KES";
-      const total = totals[currency] ?? {amount: 0, count: 0};
-      total.amount += amount;
-      total.count += 1;
-      totals[currency] = total;
-      return totals;
-    }, {});
 
   const filteredSponsorInquiries = sponsorInquiries.filter((item) => {
     const query = searchTerm.toLowerCase();
@@ -1180,12 +1361,110 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const pageSponsors = paginateRows(filteredSponsors, sponsorPage, pageSize);
   const pageInquiries = paginateRows(filteredSponsorInquiries, inquiryPage, pageSize);
   const pageDonations = paginateRows(filteredDonations, donationPage, pageSize);
+  /*
+   * Four money figures, never mixed, plus a plain count of the records
+   * that store no amount. Guessing a figure for an old registration would
+   * turn a visible gap into an invisible error, so they are counted out
+   * loud instead.
+   */
+  const renderMoneyTiles = () => (
+    <div className="admin-money-tiles">
+      <div className="admin-money-tile">
+        <span className="admin-money-label">Participants</span>
+        <strong className="admin-money-figure">{moneyTotals.participants.toLocaleString("en-US")}</strong>
+        <span className="admin-money-note">{moneyTotals.confirmedParticipants} confirmed · {moneyTotals.pendingParticipants} pending{moneyTotals.withdrawn > 0 ? ` · ${moneyTotals.withdrawn} withdrawn` : ""}</span>
+      </div>
+      <div className="admin-money-tile">
+        <span className="admin-money-label">Money received</span>
+        <strong className="admin-money-figure">{formatGroupMoney("KES", moneyTotals.confirmed.kes)}</strong>
+        <span className="admin-money-note">{formatGroupMoney("USD", moneyTotals.confirmed.usd)}</span>
+      </div>
+      <div className="admin-money-tile">
+        <span className="admin-money-label">Money pending</span>
+        <strong className="admin-money-figure">{formatGroupMoney("KES", moneyTotals.pending.kes)}</strong>
+        <span className="admin-money-note">{formatGroupMoney("USD", moneyTotals.pending.usd)}</span>
+      </div>
+      <div className="admin-money-tile">
+        <span className="admin-money-label">Not included</span>
+        <strong className="admin-money-figure">{moneyTotals.excludedNoAmount}</strong>
+        <span className="admin-money-note">{moneyTotals.excludedNoAmount === 0 ? "Every record has a stored amount" : `${moneyTotals.excludedNoAmount === 1 ? "registration has" : "registrations have"} no stored amount, so ${moneyTotals.excludedNoAmount === 1 ? "it is" : "they are"} left out of the money rather than guessed`}</span>
+      </div>
+    </div>
+  );
+
+  const renderGroupView = () => {
+    if (groups.length === 0) return null;
+    return (
+      <section className="admin-group-view" aria-label="Groups">
+        <h3 className="admin-group-view-title">Groups ({activeGroups.length})</h3>
+        <div className="admin-group-list">
+          {groups.map((group) => {
+            const clash = sharedTotals.get(group.id) ?? [];
+            const cancelled = group.registrationStatus === "cancelled";
+            const paid = group.paymentStatus === "verified";
+            return (
+              <article key={group.id} className="admin-group-card">
+                <header className="admin-group-card-head">
+                  <div>
+                    <strong className="admin-group-ref">{group.groupReference}</strong>
+                    {group.groupName && <span className="admin-group-name">{group.groupName}</span>}
+                  </div>
+                  <span className="admin-status" data-status={cancelled ? "cancelled" : group.paymentStatus}>
+                    {cancelled ? "Cancelled" : paid ? "Confirmed" : "Pending"}
+                  </span>
+                </header>
+                <dl className="admin-group-figures">
+                  <div><dt>Contact</dt><dd>{group.contactName}</dd></div>
+                  <div><dt>Email</dt><dd>{group.contactEmail || "—"}</dd></div>
+                  <div><dt>Phone</dt><dd>{group.contactPhone || "—"}</dd></div>
+                  <div><dt>Participants</dt><dd>{group.participantCount}{group.withdrawnCount > 0 ? ` (${group.withdrawnCount} withdrawn)` : ""}</dd></div>
+                  <div><dt>Subtotal</dt><dd>{formatGroupMoney(group.currency, group.subtotal)}</dd></div>
+                  <div><dt>Discount ({groupDiscountPercent()}%)</dt><dd>−{formatGroupMoney(group.currency, group.discount)}</dd></div>
+                  <div className="admin-group-total"><dt>Total</dt><dd>{formatGroupMoney(group.currency, group.total)}</dd></div>
+                  <div><dt>Method</dt><dd>{paymentMethodLabel(group.paymentMethod)}</dd></div>
+                  {group.mpesaTransactionCode && <div><dt>M-Pesa code</dt><dd>{group.mpesaTransactionCode}</dd></div>}
+                </dl>
+                {group.paymentReconciliationRequired && (
+                  <p role="alert" className="admin-note">Needs reconciliation: {group.paymentReconciliationReason || "a payment arrived that could not be applied automatically."} Use the PayPal reconciliation tools.</p>
+                )}
+                {!paid && !cancelled && clash.length > 0 && (
+                  <p role="alert" className="admin-note">
+                    Same total as {clash.join(", ")}. The Paybill account number is the same for every payer, so check the payer phone and the date before confirming this one.
+                  </p>
+                )}
+                <div className="admin-group-card-actions">
+                  {!paid && !cancelled && (
+                    <button type="button" disabled={busyGroupId === group.id} onClick={() => void confirmGroupPayment(group)} className="admin-primary-button disabled:opacity-60">
+                      {busyGroupId === group.id ? "Working…" : "Confirm payment"}
+                    </button>
+                  )}
+                  {!cancelled && (
+                    <button type="button" disabled={busyGroupId === group.id} onClick={() => void cancelGroup(group)} className="admin-quiet-button disabled:opacity-60">
+                      Cancel group
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { setGroupFilter(group.id); resetAdminPages(); }} className="admin-quiet-button">
+                    Show participants
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   const renderRegistrationActions = (item: Registration) => (
-    <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${item.fullName}`} className="inline-grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-[8rem] rounded-md border border-border bg-card p-1 text-foreground shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => setSelectedParticipant(item)}>View details</DropdownMenuItem>{item.registrationStatus !== "cancelled" && item.paymentStatus === "pending" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void verifyFromMenu(item)}>{reconcilingPayment === `admin:${item.id}` ? "Verifying…" : "Verify payment"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && item.paymentStatus === "pending" && Boolean(item.paypalOrderId) && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void switchRegistrationToMpesa(item)}>{reconcilingPayment === `admin:${item.id}` ? "Switching…" : "Switch to M-Pesa"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && item.paymentStatus === "verified" && (item.paymentMethod === "admin_confirmed" || item.paymentMethod === "school_sponsored") && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void markRegistrationUnpaid(item)}>{reconcilingPayment === `admin:${item.id}` ? "Saving…" : "Mark unpaid"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && <><DropdownMenuSeparator className="-mx-1 my-1 h-px bg-border" /><DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={`${menuItemClass} text-destructive`} onSelect={() => void cancelRegistration(item)}>Cancel registration</DropdownMenuItem></>}</DropdownMenuContent></DropdownMenu>
+    <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${item.fullName}`} className="inline-grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-[8rem] rounded-md border border-border bg-card p-1 text-foreground shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => setSelectedParticipant(item)}>View details</DropdownMenuItem>{/* A group pays once, so no member is verified or cancelled on their own: the group actions do both together, and Withdraw is how one participant leaves. */}{item.groupId && item.registrationStatus !== "cancelled" && item.memberStatus !== "withdrawn" && <DropdownMenuItem disabled={Boolean(busyGroupId)} className={`${menuItemClass} text-destructive`} onSelect={() => void withdrawMember(item)}>{busyGroupId === item.groupId ? "Working…" : "Withdraw from group"}</DropdownMenuItem>}{!item.groupId && item.registrationStatus !== "cancelled" && item.paymentStatus === "pending" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void verifyFromMenu(item)}>{reconcilingPayment === `admin:${item.id}` ? "Verifying…" : "Verify payment"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && item.paymentStatus === "pending" && Boolean(item.paypalOrderId) && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void switchRegistrationToMpesa(item)}>{reconcilingPayment === `admin:${item.id}` ? "Switching…" : "Switch to M-Pesa"}</DropdownMenuItem>}{item.registrationStatus !== "cancelled" && item.paymentStatus === "verified" && (item.paymentMethod === "admin_confirmed" || item.paymentMethod === "school_sponsored") && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void markRegistrationUnpaid(item)}>{reconcilingPayment === `admin:${item.id}` ? "Saving…" : "Mark unpaid"}</DropdownMenuItem>}{!item.groupId && item.registrationStatus !== "cancelled" && <><DropdownMenuSeparator className="-mx-1 my-1 h-px bg-border" /><DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={`${menuItemClass} text-destructive`} onSelect={() => void cancelRegistration(item)}>Cancel registration</DropdownMenuItem></>}</DropdownMenuContent></DropdownMenu>
   );
   const renderSponsorActions = (sponsor: Sponsor) => (
     <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${sponsor.companyName}`} className="inline-grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-[8rem] rounded-md border border-border bg-card p-1 text-foreground shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => openSponsorEditor(sponsor)}>View/Edit</DropdownMenuItem>{sponsor.status === "Pledged" && <DropdownMenuItem disabled={isSavingSponsor} className={menuItemClass} onSelect={() => void verifySponsor(sponsor)}>Verify</DropdownMenuItem>}<DropdownMenuSeparator className="-mx-1 my-1 h-px bg-border" /><DropdownMenuItem disabled={isSavingSponsor} className={`${menuItemClass} text-destructive`} onSelect={() => void deleteSponsor(sponsor)}>Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
   );
+  const formatGroupMoney = (currency: string, amount: number) => currency === "USD" ?
+    `USD ${amount.toFixed(2)}` :
+    `KES ${amount.toLocaleString("en-KE")}`;
+
   const formatCurrencyAmount = (currency: string, amount: number) => `${currency} ${amount.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 
   const handleExportExcel = async () => {
@@ -1212,6 +1491,9 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
           {header: "Beneficiary School", key: "school", width: 32},
           {header: "School Representative", key: "representative", width: 26},
           {header: "Payment Method", key: "method", width: 18},
+          {header: "Group Name", key: "groupName", width: 24},
+          {header: "Group Reference", key: "groupReference", width: 18},
+          {header: "Group Discount", key: "groupDiscount", width: 16, kind: "number"},
           {header: "PayPal Order", key: "paypalOrderId", width: 24},
           {header: "PayPal Capture", key: "paypalCaptureId", width: 24},
           {header: "Receipt", key: "receipt", width: 24},
@@ -1230,6 +1512,11 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
             currency: item.currency || (item.feeKes === null ? "" : "KES"),
             school: item.beneficiarySchoolName,
             representative: item.schoolRepresentativeName, method: paymentMethodLabel(item.paymentMethod),
+            // The group's name and reference, and that group's discount in
+            // its own currency, so no row has to invent a figure.
+            groupName: groups.find((group) => group.id === item.groupId)?.groupName || "",
+            groupReference: item.groupReference || "",
+            groupDiscount: item.groupId ? (groups.find((group) => group.id === item.groupId)?.discount ?? "") : "",
             paypalOrderId: item.paypalOrderId || item.abandonedPaypalOrderId || "",
             paypalCaptureId: item.paypalCaptureId || "",
             receipt: item.paymentReceipt || "",
@@ -1318,7 +1605,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
 
   const refreshCurrentView = () => {
     if (activeView === "donations") void loadDonations(showTestRecords);
-    else if (activeView === "registrations") void loadRegistrations();
+    else if (activeView === "registrations") { void loadRegistrations(); void loadGroups(); }
     else if (activeView === "sponsors") void loadSponsors();
     else if (activeView === "inquiries") void loadSponsorInquiries();
   };
@@ -1487,16 +1774,22 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
           <div className="flex justify-start"><SegmentedControl label="Registrations view" options={[{value: "list", label: "Registrations"}, {value: "summary", label: "Summary"}]} value={registrationsView} onChange={setRegistrationsView} /></div>
           {registrationsView === "summary" && <section aria-label="Registrations by category" className="admin-category-breakdown"><h3>Registrations by category</h3>{Object.keys(registrationsByCategory).length === 0 ? <p className="admin-state-message">No registrations to summarize.</p> : <div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Category</th><th className="numeric">Total</th><th className="numeric">Confirmed</th><th className="numeric">Pending</th></tr></thead><tbody>{Object.entries(registrationsByCategory).map(([category, count]) => <tr key={category}><td>{category}</td><td className="numeric">{count.total}</td><td className="numeric">{count.confirmed}</td><td className="numeric">{count.pending}</td></tr>)}</tbody><tfoot><tr><th scope="row">All categories</th><td className="numeric">{categoryTotals.total}</td><td className="numeric">{categoryTotals.confirmed}</td><td className="numeric">{categoryTotals.pending}</td></tr></tfoot></table></div>}
           {/*
-            * Confirmed entry fees, one row per currency. There is deliberately
-            * no combined figure: KES and USD are separate money, and a total
-            * across them would be invented.
+            * Money received and money pending, each split into shillings and
+            * dollars: four separate figures that are never added together.
+            *
+            * Summed over every registration the server returned, not over the
+            * filtered or paginated view, so a search cannot change the money.
+            * A group lands once because the figures come from each member's
+            * own stored share and never from the group document.
             */}
-          <h3 className="mt-5">Confirmed entry fees</h3>
-          <div className="admin-currency-totals">{Object.entries(registrationFeeTotals).length === 0 ? <p className="admin-state-message">No confirmed entry fees match these filters.</p> : Object.entries(registrationFeeTotals).map(([currency, total]) => <div key={currency} className="admin-currency-total"><p className="admin-stat-value">{formatCurrencyAmount(currency, total.amount)} <span>· {total.count.toLocaleString("en-US")} {total.count === 1 ? "entry" : "entries"}</span></p></div>)}</div>
-          <p className="admin-state-message">Shown in the currency each entry was paid in. Free beneficiary-school entries are not counted. Figures for M-Pesa entries are the tier price, not a reading of the statement.</p></section>}
+          <h3 className="mt-5">Money</h3>
+          {renderMoneyTiles()}
+          <p className="admin-state-message">Shown in the currency each entry was paid in, and never converted or added across currencies. Money pending is not part of money received. Free beneficiary-school entries carry no amount and are not money. Figures for M-Pesa entries are the price asked for, not a reading of the statement.</p></section>}
           {registrationsView === "list" && <section className="admin-list-view" aria-label="Race registrations">
-          <div className="admin-toolbar-stack"><div className="admin-tabs-row"><div className="flex flex-wrap gap-3 text-[11px]">{([['all', `All (${activeRegistrations.length})`], ['verified', `Confirmed (${verifiedCount})`], ['pending', `Pending (${pendingCount})`]] as const).map(([tab,label]) => <button key={tab} type="button" onClick={() => setActiveTab(tab)} aria-pressed={activeTab === tab} className="admin-tab">{label}</button>)}</div></div><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search registrations" placeholder="Search name or phone" value={searchTerm} onChange={setSearchTerm} /><div className="admin-field"><span className="admin-field-label">Category</span><select aria-label="Filter by race category" value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)} className="admin-filter-select"><option value="all">All categories</option><option value="Children's Fun Run">Children's Fun Run</option><option value="5KM Run/Walk">5KM Run/Walk</option><option value="10KM Run">10KM Run</option><option value="21KM Half Marathon">21KM Half Marathon</option></select></div><div className="admin-field"><span className="admin-field-label">Payment</span><select aria-label="Filter by payment method" value={paymentMethodFilter} onChange={(event) => setPaymentMethodFilter(event.target.value)} className="admin-filter-select"><option value="all">All methods</option><option value="M-Pesa">M-Pesa</option><option value="PayPal">PayPal</option><option value="School">School entry</option></select></div><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>
-          {isLoadingRegistrations ? <p role="status" className="admin-state-message">Loading registrations…</p> : registrationLoadError ? <div role="alert" className="admin-state-message">{registrationLoadError}</div> : filteredData.length === 0 ? <p className="admin-state-message">No registration entries match these filters.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Name</th><th className="admin-col-xl">Email / phone</th><th className="admin-col-2xl">Age / gender</th><th className="admin-col-md">Category / tier</th><th className="admin-col-2xl">Payment</th><th className="admin-col-md numeric">Fee</th><th className="admin-col-2xl">Receipt</th><th className="admin-col-status">Status</th><th className="admin-col-lg">Registered</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageRegistrations.map((item) => <tr key={item.id}><td><span className="admin-cell-truncate font-medium text-foreground" title={item.fullName}>{item.fullName}</span>{item.beneficiarySchoolName && <span className="admin-cell-truncate admin-cell-sub" title={`${item.beneficiarySchoolName} · ${item.schoolRepresentativeName}`}>{item.beneficiarySchoolName} · {item.schoolRepresentativeName}</span>}<span className="admin-cell-sub admin-sub-md">{formatRegistrationAmount(item)} · {item.category}</span></td><td className="admin-col-xl"><span className="admin-cell-truncate" title={item.email}>{item.email}</span><span className="admin-cell-truncate admin-cell-sub" title={item.phone}>{item.phone}</span></td><td className="admin-col-2xl">{item.age}{item.gender ? ` · ${item.gender}` : ""}</td><td className="admin-col-md"><span className="admin-cell-truncate" title={item.category}>{item.category}</span><span className="admin-cell-truncate admin-cell-sub" title={formatRegistrationTier(item.registrationTier)}>{formatRegistrationTier(item.registrationTier)}</span></td><td className="admin-col-2xl">{paymentMethodLabel(item.paymentMethod)}</td><td className="admin-col-md numeric">{formatRegistrationAmount(item)}</td><td className="admin-col-2xl"><span className="admin-cell-truncate" title={item.paymentReceipt || item.paypalCaptureId ? `${paymentMethodLabel(item.paymentMethod) === "PayPal" ? "PayPal capture" : "Receipt"}: ${item.paymentReceipt || item.paypalCaptureId}` : "No receipt"}>{item.paymentReceipt || item.paypalCaptureId || "—"}</span></td><td className="admin-col-status"><span className="admin-status" data-status={item.registrationStatus === "cancelled" ? "cancelled" : item.paymentStatus}>{item.registrationStatus === "cancelled" ? "Cancelled" : item.paymentStatus === "verified" ? item.feeKes === 0 ? "School entry" : "Confirmed" : item.paymentStatus}</span>{item.paymentError && <span className="admin-cell-truncate admin-cell-sub text-destructive" role="status" title={item.paymentError}>{item.paymentError}</span>}</td><td className="admin-col-lg nowrap">{formatAdminDate(item.createdAt)}</td><td className="admin-col-actions">{renderRegistrationActions(item)}</td></tr>)}</tbody></table></div><Pagination total={filteredData.length} page={registrationPage} pageSize={pageSize} onPageChange={setRegistrationPage} onPageSizeChange={setPageSize} /></>}
+          {renderGroupView()}
+          {groupActionError && <p role="alert" className="admin-note">{groupActionError}</p>}
+          <div className="admin-toolbar-stack"><div className="admin-tabs-row"><div className="flex flex-wrap gap-3 text-[11px]">{([['all', `All (${activeRegistrations.length})`], ['verified', `Confirmed (${verifiedCount})`], ['pending', `Pending (${pendingCount})`]] as const).map(([tab,label]) => <button key={tab} type="button" onClick={() => setActiveTab(tab)} aria-pressed={activeTab === tab} className="admin-tab">{label}</button>)}</div></div><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search registrations" placeholder="Search name or phone" value={searchTerm} onChange={setSearchTerm} /><div className="admin-field"><span className="admin-field-label">Category</span><select aria-label="Filter by race category" value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)} className="admin-filter-select"><option value="all">All categories</option><option value="Children's Fun Run">Children's Fun Run</option><option value="5KM Run/Walk">5KM Run/Walk</option><option value="10KM Run">10KM Run</option><option value="21KM Half Marathon">21KM Half Marathon</option></select></div><div className="admin-field"><span className="admin-field-label">Payment</span><select aria-label="Filter by payment method" value={paymentMethodFilter} onChange={(event) => setPaymentMethodFilter(event.target.value)} className="admin-filter-select"><option value="all">All methods</option><option value="M-Pesa">M-Pesa</option><option value="PayPal">PayPal</option><option value="School">School entry</option></select></div><div className="admin-field"><span className="admin-field-label">Group</span><select aria-label="Filter registrations by group" value={groupFilter} onChange={(event) => { setGroupFilter(event.target.value); resetAdminPages(); }} className="admin-filter-select"><option value="all">All registrations</option><option value="none">Individual only</option>{activeGroups.map((group) => <option key={group.id} value={group.id}>{group.groupReference}{group.groupName ? ` — ${group.groupName}` : ""}</option>)}</select></div><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>
+          {isLoadingRegistrations ? <p role="status" className="admin-state-message">Loading registrations…</p> : registrationLoadError ? <div role="alert" className="admin-state-message">{registrationLoadError}</div> : filteredData.length === 0 ? <p className="admin-state-message">No registration entries match these filters.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Name</th><th className="admin-col-xl">Email / phone</th><th className="admin-col-2xl">Age / gender</th><th className="admin-col-md">Category / tier</th><th className="admin-col-2xl">Payment</th><th className="admin-col-md numeric">Fee</th><th className="admin-col-2xl">Receipt</th><th className="admin-col-status">Status</th><th className="admin-col-lg">Registered</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageRegistrations.map((item) => <tr key={item.id}><td><span className="admin-cell-truncate font-medium text-foreground" title={item.fullName}>{item.fullName}{item.memberStatus === "withdrawn" && <span className="admin-test-label">Withdrawn</span>}</span>{item.groupReference && <span className="admin-cell-truncate admin-cell-sub" title={`Group ${item.groupReference}`}><span className="admin-group-badge">Group</span> {item.groupReference}</span>}{item.beneficiarySchoolName && <span className="admin-cell-truncate admin-cell-sub" title={`${item.beneficiarySchoolName} · ${item.schoolRepresentativeName}`}>{item.beneficiarySchoolName} · {item.schoolRepresentativeName}</span>}<span className="admin-cell-sub admin-sub-md">{formatRegistrationAmount(item)} · {item.category}</span></td><td className="admin-col-xl"><span className="admin-cell-truncate" title={item.email}>{item.email}</span><span className="admin-cell-truncate admin-cell-sub" title={item.phone}>{item.phone}</span></td><td className="admin-col-2xl">{item.age}{item.gender ? ` · ${item.gender}` : ""}</td><td className="admin-col-md"><span className="admin-cell-truncate" title={item.category}>{item.category}</span><span className="admin-cell-truncate admin-cell-sub" title={formatRegistrationTier(item.registrationTier)}>{formatRegistrationTier(item.registrationTier)}</span></td><td className="admin-col-2xl">{paymentMethodLabel(item.paymentMethod)}</td><td className="admin-col-md numeric">{formatRegistrationAmount(item)}</td><td className="admin-col-2xl"><span className="admin-cell-truncate" title={item.paymentReceipt || item.paypalCaptureId ? `${paymentMethodLabel(item.paymentMethod) === "PayPal" ? "PayPal capture" : "Receipt"}: ${item.paymentReceipt || item.paypalCaptureId}` : "No receipt"}>{item.paymentReceipt || item.paypalCaptureId || "—"}</span></td><td className="admin-col-status"><span className="admin-status" data-status={item.registrationStatus === "cancelled" ? "cancelled" : item.paymentStatus}>{item.registrationStatus === "cancelled" ? "Cancelled" : item.paymentStatus === "verified" ? item.feeKes === 0 ? "School entry" : "Confirmed" : item.paymentStatus}</span>{item.paymentError && <span className="admin-cell-truncate admin-cell-sub text-destructive" role="status" title={item.paymentError}>{item.paymentError}</span>}</td><td className="admin-col-lg nowrap">{formatAdminDate(item.createdAt)}</td><td className="admin-col-actions">{renderRegistrationActions(item)}</td></tr>)}</tbody></table></div><Pagination total={filteredData.length} page={registrationPage} pageSize={pageSize} onPageChange={setRegistrationPage} onPageSizeChange={setPageSize} /></>}
         </section>}</>}
         {activeView === "donations" && <section className="admin-list-view" aria-label="General donations"><div className="admin-view-heading admin-view-heading-bare"><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search donations" placeholder="Search donor or email" value={searchTerm} onChange={setSearchTerm} /><div className="admin-field"><span className="admin-field-label">Currency</span><select aria-label="Filter donations by currency" value={donationCurrencyFilter} onChange={(event) => setDonationCurrencyFilter(event.target.value)} className="admin-filter-select"><option value="all">All currencies</option>{donationCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}</select></div><label className="admin-toggle"><input type="checkbox" checked={showTestRecords} onChange={(event) => { setShowTestRecords(event.target.checked); void loadDonations(event.target.checked); }} />Show test records</label><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button></div></div></div>{isLoadingDonations ? <p role="status" className="admin-state-message">Loading general donations…</p> : donationLoadError ? <div role="alert" className="admin-state-message">{donationLoadError}</div> : filteredDonations.length === 0 ? <p className="admin-state-message">{searchTerm || donationCurrencyFilter !== "all" ? "No donations match these filters." : "No donations found."}</p> : <>{donationActionError && <p role="alert" className="admin-state-message">{donationActionError}</p>}<div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Donor</th><th className="admin-col-lg">Email</th><th className="admin-col-md numeric">Amount</th><th className="admin-col-md">Currency</th><th className="admin-col-xl">Provider</th><th className="admin-col-2xl">Receipt / reference</th><th className="admin-col-status">Status</th><th className="admin-col-md">Created</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageDonations.map((donation) => <tr key={donation.id}><td><span className="admin-cell-truncate font-medium text-foreground" title={donation.donorName}>{donation.donorName}{donation.isTest === true && <span className="admin-test-label">Test</span>}</span><span className="admin-cell-sub admin-sub-md">{formatCurrencyAmount(donation.currency, donation.amount)}</span><span className="admin-cell-truncate admin-cell-sub admin-sub-lg" title={donation.donorEmail}>{donation.donorEmail || "—"}</span></td><td className="admin-col-lg"><span className="admin-cell-truncate" title={donation.donorEmail}>{donation.donorEmail || "—"}</span></td><td className="admin-col-md numeric">{(typeof donation.amount === "number" ? donation.amount : 0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</td><td className="admin-col-md">{donation.currency}</td><td className="admin-col-xl">{paymentProviderLabel(donation.paymentProvider)}</td><td className="admin-col-2xl"><span className="admin-cell-truncate" title={donation.paymentReceipt || donation.paymentReference}>{donation.paymentReceipt || donation.paymentReference}</span></td><td className="admin-col-status"><span className="admin-status" data-status={donation.paymentStatus}>{donation.paymentStatus}</span></td><td className="admin-col-md nowrap">{formatAdminDate(donation.createdAt)}</td><td className="admin-col-actions"><DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label={`Actions for ${donation.donorName}`} className="inline-grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="min-w-[8rem] rounded-md border border-border bg-card p-1 text-foreground shadow-md"><DropdownMenuItem className={menuItemClass} onSelect={() => setSelectedDonation(donation)}>View details</DropdownMenuItem>{!isPayPalDonation(donation) && donation.paymentStatus !== "verified" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void changeDonationStatus(donation, "confirmGeneralDonation", {title: `Confirm ${formatCurrencyAmount(donation.currency, donation.amount)} from ${donation.donorName}?`, body: `Only do this once the ${paymentProviderLabel(donation.paymentProvider)} payment has been checked. It will count towards the verified totals.`, confirmLabel: "Confirm donation"})}>{reconcilingPayment === `donation:${donation.id}` ? "Verifying…" : "Verify payment"}</DropdownMenuItem>}{!isPayPalDonation(donation) && donation.paymentStatus === "verified" && donation.paymentMethod === "admin_confirmed" && <DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={menuItemClass} onSelect={() => void changeDonationStatus(donation, "unconfirmGeneralDonation", {title: `Mark ${donation.donorName}'s donation as unpaid?`, body: "It comes out of the verified totals and goes back to pending.", confirmLabel: "Mark unpaid"})}>{reconcilingPayment === `donation:${donation.id}` ? "Saving…" : "Mark unpaid"}</DropdownMenuItem>}<DropdownMenuSeparator className="-mx-1 my-1 h-px bg-border" /><DropdownMenuItem disabled={Boolean(reconcilingPayment)} className={`${menuItemClass} text-destructive`} onSelect={() => void hideDonation(donation)}>{reconcilingPayment === `donation:${donation.id}` ? "Removing…" : "Remove from list"}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></td></tr>)}</tbody></table></div><Pagination total={filteredDonations.length} page={donationPage} pageSize={pageSize} onPageChange={setDonationPage} onPageSizeChange={setPageSize} /></>}</section>}
         {activeView === "sponsors" && <section className="admin-list-view" aria-label="Sponsors"><div className="admin-view-heading admin-view-heading-bare"><div className="admin-view-tools"><SearchInput onSubmit={resetAdminPages} label="Search sponsors" placeholder="Search company or contact" value={searchTerm} onChange={setSearchTerm} /><div className="admin-toolbar-actions"><button type="button" onClick={refreshCurrentView} disabled={currentViewIsLoading} className="admin-quiet-button disabled:opacity-50">{currentViewIsLoading ? "Refreshing…" : "Refresh"}</button><button type="button" onClick={() => void handleExportExcel()} className="admin-secondary-button">Export Excel</button><button type="button" onClick={() => openSponsorEditor()} className="admin-primary-button">Add sponsor</button></div></div></div>{sponsorSaveError && <div role="alert" className="admin-note">{sponsorSaveError}</div>}{isLoadingSponsors ? <p role="status" className="admin-state-message">Loading sponsors…</p> : sponsorLoadError ? <div role="alert" className="admin-state-message">{sponsorLoadError}</div> : sponsors.length === 0 ? <p className="admin-state-message">No event sponsors yet. Add a sponsor to start the list.</p> : filteredSponsors.length === 0 ? <p className="admin-state-message">No sponsors match this search.</p> : <><div className="admin-data-table-wrap"><table className="admin-data-table"><thead><tr><th>Organization</th><th className="admin-col-md">Contact person</th><th className="admin-col-lg">Email</th><th className="admin-col-md numeric">Amount (KES)</th><th className="admin-col-xl">Other contribution (in kind)</th><th className="admin-col-status">Status</th><th className="admin-col-actions">Actions</th></tr></thead><tbody>{pageSponsors.map((sponsor) => <tr key={sponsor.id}><td><span className="admin-cell-truncate font-medium text-foreground" title={sponsor.companyName}>{sponsor.companyName}</span><span className="admin-cell-sub admin-sub-md">KES {formatKsh(sponsor.amount)}.00</span></td><td className="admin-col-md"><span className="admin-cell-truncate" title={sponsor.contactPerson}>{sponsor.contactPerson}</span></td><td className="admin-col-lg"><span className="admin-cell-truncate" title={sponsor.email}>{sponsor.email}</span></td><td className="admin-col-md numeric">{formatKsh(sponsor.amount)}.00</td><td className="admin-col-xl"><span className="admin-cell-truncate" title={sponsor.inKindContribution || undefined}>{sponsor.inKindContribution || "—"}</span></td><td className="admin-col-status"><span className="admin-status" data-status={sponsor.status.toLowerCase()}>{sponsor.status}</span></td><td className="admin-col-actions">{renderSponsorActions(sponsor)}</td></tr>)}</tbody></table></div><Pagination total={filteredSponsors.length} page={sponsorPage} pageSize={pageSize} onPageChange={setSponsorPage} onPageSizeChange={setPageSize} /></>}</section>}

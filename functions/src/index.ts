@@ -2766,7 +2766,14 @@ export const listEventRegistrations = onCall(async (request) => {
     throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
   }
 
-  // Only show registrations for the current event.
+  /*
+   * Only show registrations for the current event.
+   *
+   * Deliberately unlimited. The dashboard's money tiles are summed over every
+   * record this returns, so a limit here would silently make the totals a
+   * subset rather than the truth. If this field grows large enough to need
+   * paging, the tiles have to move to a server-side aggregate first.
+   */
   const snapshot = await db.collection("eventRegistrations")
     .where("eventSlug", "==", eventSlug)
     .get();
@@ -2844,11 +2851,66 @@ export const listEventRegistrations = onCall(async (request) => {
       paymentReceipt: data.paymentReceipt || "",
       paymentError: typeof data.paymentError === "string" ? data.paymentError : "",
       registrationStatus: data.registrationStatus === "cancelled" ? "cancelled" : "active",
+      /*
+       * Group membership. groupId is what every group action keys on; the
+       * short reference is only a label. memberStatus tells the register
+       * whether a participant is still running, and countsTowardMoney
+       * whether a withdrawn member's share stays in the money received,
+       * which it does only when the group had already paid.
+       */
+      groupId: typeof data.groupId === "string" ? data.groupId : "",
+      groupReference: typeof data.groupReference === "string" ? data.groupReference : "",
+      memberStatus: data.memberStatus === "withdrawn" ? "withdrawn" : data.groupId ? "active" : "",
+      countsTowardMoney: data.countsTowardMoney === true,
+      mpesaTransactionCode: typeof data.mpesaTransactionCode === "string" ? data.mpesaTransactionCode : "",
       createdAt,
     };
   });
 
   return {registrations};
+});
+
+/*
+ * The groups behind the grouped registrations, for the register's group view.
+ *
+ * Staff only, like every other list here. It carries contact details because
+ * staff need them to chase a payment; nothing public ever returns these.
+ */
+export const listRaceGroups = onCall(async (request) => {
+  await requireRegistrationStaff(request, "Sign in with an administrator account to view groups.");
+  const snapshot = await db.collection("raceGroups").where("eventSlug", "==", eventSlug).get();
+  const groups = snapshot.docs.map((document) => {
+    const data = document.data();
+    const createdAt = data.submittedAt && typeof data.submittedAt.toDate === "function" ?
+      data.submittedAt.toDate().toISOString() :
+      new Date().toISOString();
+    return {
+      id: document.id,
+      groupReference: typeof data.groupReference === "string" ? data.groupReference : "",
+      groupName: typeof data.groupName === "string" ? data.groupName : "",
+      contactName: typeof data.contactName === "string" ? data.contactName : "",
+      contactEmail: typeof data.contactEmail === "string" ? data.contactEmail : "",
+      contactPhone: typeof data.contactPhone === "string" ? data.contactPhone : "",
+      participantCount: typeof data.participantCount === "number" ? data.participantCount : 0,
+      withdrawnCount: typeof data.withdrawnCount === "number" ? data.withdrawnCount : 0,
+      subtotal: typeof data.subtotal === "number" ? data.subtotal : 0,
+      discount: typeof data.discount === "number" ? data.discount : 0,
+      total: typeof data.total === "number" ? data.total : 0,
+      currency: typeof data.currency === "string" ? data.currency : "KES",
+      paymentMethod: typeof data.paymentMethod === "string" ? data.paymentMethod : "mpesa",
+      paymentStatus: data.paymentStatus === "verified" ? "verified" : "pending",
+      registrationStatus: data.registrationStatus === "cancelled" ? "cancelled" : "active",
+      mpesaTransactionCode: typeof data.mpesaTransactionCode === "string" ? data.mpesaTransactionCode : "",
+      paymentReceipt: typeof data.paymentReceipt === "string" ? data.paymentReceipt : "",
+      paypalOrderId: typeof data.paypalOrderId === "string" ? data.paypalOrderId : "",
+      paypalCaptureId: typeof data.paypalCaptureId === "string" ? data.paypalCaptureId : "",
+      paymentReconciliationRequired: data.paymentReconciliationRequired === true,
+      paymentReconciliationReason: typeof data.paymentReconciliationReason === "string" ? data.paymentReconciliationReason : "",
+      paymentError: typeof data.paymentError === "string" ? data.paymentError : "",
+      createdAt,
+    };
+  });
+  return {groups};
 });
 
 export const listGeneralDonations = onCall(async (request) => {
