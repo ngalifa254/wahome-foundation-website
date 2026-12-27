@@ -1,1 +1,22 @@
 @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap');
+
+/*
+ * Barlow Condensed, served from this site rather than a CDN, and used only by
+ * the sponsorship package cards. Two faces, which is all that design asks for:
+ * 700 for the package names and 800 italic for the prices.
+ */
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: italic;
+  font-weight: 800;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-latin-800-italic.woff2") format("woff2");
+}
