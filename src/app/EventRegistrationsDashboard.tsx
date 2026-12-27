@@ -15,7 +15,7 @@ import {SegmentedControl} from "./components/admin/SegmentedControl";
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from "./components/ui/dropdown-menu";
 import mainLogo from "../imports/mainlogo.png";
 import {downloadExcel, type ExcelColumn} from "../lib/excelExport";
-import {SPONSORSHIP_PACKAGES, formatSponsorshipUsd, recurrenceLabel} from "../lib/sponsorshipPackages";
+import {SPONSORSHIP_PACKAGES, formatSponsorshipUsd, getSponsorshipPackage, recurrenceLabel} from "../lib/sponsorshipPackages";
 import {motion, MotionConfig} from "motion/react";
 import {
   Users,
@@ -181,6 +181,8 @@ export interface SponsorInquiry {
   needsInvoice: boolean;
   billingOrganization: string;
   billingEmail: string;
+  /* Set only once staff have moved the enquiry to a different package. */
+  packageChangedAt: string;
 }
 
 interface ListSponsorInquiriesResponse {
@@ -379,7 +381,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [sponsorEditorOpen, setSponsorEditorOpen] = useState(false);
   const [inquiryEditorOpen, setInquiryEditorOpen] = useState(false);
   const [editingInquiry, setEditingInquiry] = useState<SponsorInquiry | null>(null);
-  const [inquiryForm, setInquiryForm] = useState({contactName: "", organization: "", contactEmail: "", contactPhone: "", supportMessage: "", status: "new", needsInvoice: false, billingOrganization: "", billingEmail: ""});
+  const [inquiryForm, setInquiryForm] = useState({contactName: "", organization: "", contactEmail: "", contactPhone: "", supportMessage: "", status: "new", needsInvoice: false, billingOrganization: "", billingEmail: "", sponsorshipPackage: "", recurrence: "one_time"});
   const [inquiryPackageFilter, setInquiryPackageFilter] = useState("all");
   const [isSavingInquiry, setIsSavingInquiry] = useState(false);
   const [inquiryActionError, setInquiryActionError] = useState("");
@@ -595,6 +597,8 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       needsInvoice: inquiry.needsInvoice === true,
       billingOrganization: inquiry.billingOrganization ?? "",
       billingEmail: inquiry.billingEmail ?? "",
+      sponsorshipPackage: inquiry.packageId ?? "",
+      recurrence: inquiry.recurrence || "one_time",
     });
     setInquiryEditorOpen(true);
   };
@@ -605,8 +609,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     setIsSavingInquiry(true);
     setInquiryActionError("");
     try {
-      const save = httpsCallable<{id: string} & typeof inquiryForm, {updated: true}>(functions, "updateSponsorInquiry");
-      await save({id: editingInquiry.id, ...inquiryForm});
+      /*
+       * An enquiry with no package recorded keeps none: leaving the chooser
+       * on "Not recorded" sends no package at all, rather than asking the
+       * server to accept an empty one.
+       */
+      const {sponsorshipPackage, ...rest} = inquiryForm;
+      const save = httpsCallable<{id: string} & Partial<typeof inquiryForm>, {updated: true}>(functions, "updateSponsorInquiry");
+      await save({id: editingInquiry.id, ...rest, ...(sponsorshipPackage ? {sponsorshipPackage} : {})});
       setInquiryEditorOpen(false);
       setEditingInquiry(null);
       await loadSponsorInquiries();
@@ -2120,13 +2130,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                 <div>
                   <h2 id="inquiry-dialog-title" className="text-base font-semibold text-foreground">Edit sponsor enquiry</h2>
                   <p className="mt-1 text-xs text-muted-foreground">Submitted {formatAdminDate(editingInquiry.submittedAt)}. Corrections are saved to the enquiry record.</p>
-                  {/*
-                    * The package is shown, not edited. Its amount is the
-                    * package, so moving a sponsor between packages is a
-                    * decision for the Foundation rather than a text field
-                    * here, and the figure below is a pledge, not a payment.
-                    */}
-                  <p className="mt-1 text-xs text-muted-foreground">{formatSponsorPackage(editingInquiry)}{editingInquiry.packageId ? ` \u00b7 ${recurrenceLabel(editingInquiry.recurrence)}` : ""}{typeof editingInquiry.pledgedAmountUsd === "number" ? ` \u00b7 pledged ${formatSponsorshipUsd(editingInquiry.pledgedAmountUsd)}` : ""}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{formatSponsorPackage(editingInquiry)}{editingInquiry.packageId ? ` \u00b7 ${recurrenceLabel(editingInquiry.recurrence)}` : ""}{typeof editingInquiry.pledgedAmountUsd === "number" ? ` \u00b7 pledged ${formatSponsorshipUsd(editingInquiry.pledgedAmountUsd)}` : ""}{editingInquiry.packageChangedAt ? ` \u00b7 package changed ${formatAdminDate(editingInquiry.packageChangedAt)}` : ""}</p>
                 </div>
                 <button type="button" onClick={() => setInquiryEditorOpen(false)} className="admin-icon-button" aria-label="Close enquiry editor">
                   <X className="w-4 h-4" />
@@ -2149,6 +2153,26 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                 <label className="text-xs font-semibold text-muted-foreground">
                   Phone
                   <input maxLength={40} value={inquiryForm.contactPhone} onChange={(event) => setInquiryForm((form) => ({...form, contactPhone: event.target.value}))} className="mt-1 w-full" />
+                </label>
+                {/*
+                  * A package, never an amount. The figure is set server-side
+                  * from the shared package list, so staff cannot type a
+                  * pledge of their own, and the change is stamped with who
+                  * made it and when.
+                  */}
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Package
+                  <select value={inquiryForm.sponsorshipPackage} onChange={(event) => setInquiryForm((form) => ({...form, sponsorshipPackage: event.target.value}))} className="mt-1 w-full">
+                    <option value="">Not recorded</option>
+                    {SPONSORSHIP_PACKAGES.map((item) => <option key={item.id} value={item.id}>{item.name} \u2014 {formatSponsorshipUsd(item.amountUsd)}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold text-muted-foreground">
+                  Commitment
+                  <select value={inquiryForm.recurrence} onChange={(event) => setInquiryForm((form) => ({...form, recurrence: event.target.value}))} disabled={!getSponsorshipPackage(inquiryForm.sponsorshipPackage)?.recurrenceApplies} className="mt-1 w-full disabled:opacity-50">
+                    <option value="one_time">One-time</option>
+                    <option value="every_year">Every year</option>
+                  </select>
                 </label>
                 <label className="text-xs font-semibold text-muted-foreground">
                   Status

@@ -3244,9 +3244,20 @@ export const submitSponsorInquiry = onCall({
   }
   const contactEmail = validateEmail(data.contactEmail);
   const contactPhone = validatePhone(data.contactPhone);
-  const supportMessage = requiredText(data, "supportMessage", 2000);
-  if (supportMessage.length < 10) {
-    throw new HttpsError("invalid-argument", "Please tell us a little more about how you would like to support the event.");
+  /*
+   * The message is optional. The package already says what is being offered,
+   * so an enquiry with nothing to add is a complete enquiry.
+   */
+  const supportMessageValue = data.supportMessage;
+  if (supportMessageValue !== undefined && supportMessageValue !== null &&
+    typeof supportMessageValue !== "string") {
+    throw new HttpsError("invalid-argument", "Please enter a valid message.");
+  }
+  const supportMessage = typeof supportMessageValue === "string" ?
+    supportMessageValue.trim().replace(/\s+/g, " ") :
+    "";
+  if (supportMessage.length > 2000) {
+    throw new HttpsError("invalid-argument", "That message is too long.");
   }
 
   /*
@@ -3380,6 +3391,11 @@ export const listSponsorInquiries = onCall(async (request) => {
       needsInvoice: data.needsInvoice === true,
       billingOrganization: typeof data.billingOrganization === "string" ? data.billingOrganization : "",
       billingEmail: typeof data.billingEmail === "string" ? data.billingEmail : "",
+      // Only set once a staff member has moved the enquiry to another
+      // package, so the dashboard can say who changed the figure and when.
+      packageChangedAt: data.packageChangedAt &&
+        typeof data.packageChangedAt.toDate === "function" ?
+        data.packageChangedAt.toDate().toISOString() : "",
       status: typeof data.status === "string" ? data.status : "new",
       submittedAt,
     };
@@ -3394,9 +3410,12 @@ const sponsorInquiryStatuses = new Set(["new", "in_progress", "closed"]);
 /**
  * Loads a sponsor enquiry belonging to the current event.
  * @param {unknown} data The callable request payload, which must carry an id.
- * @return {Promise<DocumentReference>} The enquiry document reference.
+ * @return {Promise<object>} The enquiry reference and what it holds now.
  */
-async function loadSponsorInquiryRef(data: unknown): Promise<DocumentReference> {
+async function loadSponsorInquiry(data: unknown): Promise<{
+  ref: DocumentReference;
+  stored: Record<string, unknown>;
+}> {
   const id = typeof (data as Record<string, unknown> | undefined)?.id === "string" ?
     ((data as Record<string, unknown>).id as string).trim() : "";
   if (!id) throw new HttpsError("invalid-argument", "Choose a valid sponsor enquiry.");
@@ -3407,7 +3426,7 @@ async function loadSponsorInquiryRef(data: unknown): Promise<DocumentReference> 
   if (!inquiry.exists || inquiry.data()?.eventSlug !== eventSlug) {
     throw new HttpsError("not-found", "We could not find this sponsor enquiry.");
   }
-  return inquiryRef;
+  return {ref: inquiryRef, stored: inquiry.data() ?? {}};
 }
 
 /**
@@ -3425,7 +3444,7 @@ export const updateSponsorInquiry = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "The sponsor enquiry details are invalid.");
   }
   const data = request.data as Record<string, unknown>;
-  const inquiryRef = await loadSponsorInquiryRef(data);
+  const {ref: inquiryRef, stored} = await loadSponsorInquiry(data);
 
   const contactName = requiredText(data, "contactName", 150);
   // The same validator the public form uses, so an edit cannot store an
@@ -3457,11 +3476,36 @@ export const updateSponsorInquiry = onCall(async (request) => {
   }
 
   /*
-   * Billing details are the one new thing staff may correct: an invoice sent
-   * to a mistyped address is as useless as an unanswerable enquiry. The
-   * package and its amount are not editable here, because the amount is the
-   * package. Moving a sponsor to a different package means a different
-   * pledge, and that is a decision for the Foundation, not a text field.
+   * Staff may move an enquiry to a different package, which is a real thing
+   * that happens: a sponsor says Gold on the form and settles on Silver on
+   * the phone. They choose a package, never a figure. The amount is read out
+   * of the shared package list exactly as the public form's submission is,
+   * so no amount in this request body is ever stored, and moving to the
+   * Title Sponsor's one-time commitment drops a yearly pledge with it.
+   *
+   * Who moved it and when is written alongside, because a changed figure
+   * that nobody can account for is worse than no figure at all.
+   */
+  const packageValue = data.sponsorshipPackage;
+  let packageFields: Record<string, unknown> = {};
+  if (packageValue !== undefined) {
+    const chosenPackage = getSponsorshipPackage(packageValue);
+    if (!chosenPackage) {
+      throw new HttpsError("invalid-argument", "Choose one of the sponsorship packages.");
+    }
+    const recurrenceValue = data.recurrence === undefined ?
+      stored.recurrence :
+      data.recurrence;
+    packageFields = sponsorshipPledgeFields(chosenPackage.id, recurrenceValue);
+    if (stored.packageId !== chosenPackage.id) {
+      packageFields.packageChangedAt = FieldValue.serverTimestamp();
+      packageFields.packageChangedBy = uid;
+    }
+  }
+
+  /*
+   * Billing details staff may correct too: an invoice sent to a mistyped
+   * address is as useless as an unanswerable enquiry.
    */
   const needsInvoice = data.needsInvoice === undefined ?
     undefined :
@@ -3478,6 +3522,7 @@ export const updateSponsorInquiry = onCall(async (request) => {
     ...(needsInvoice === undefined ? {} : {needsInvoice}),
     ...(data.billingOrganization === undefined ? {} : {billingOrganization: optionalText("billingOrganization", 150)}),
     ...(data.billingEmail === undefined ? {} : {billingEmail: billingEmailValue}),
+    ...packageFields,
     ...(status === undefined ? {} : {status}),
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: uid,
@@ -3494,7 +3539,7 @@ export const updateSponsorInquiry = onCall(async (request) => {
  */
 export const deleteSponsorInquiry = onCall(async (request) => {
   await requireEventSponsorAdmin(request.auth?.uid);
-  const inquiryRef = await loadSponsorInquiryRef(request.data);
+  const {ref: inquiryRef} = await loadSponsorInquiry(request.data);
   await inquiryRef.delete();
   return {deleted: true as const};
 });

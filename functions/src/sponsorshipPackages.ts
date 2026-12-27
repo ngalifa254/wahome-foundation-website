@@ -19,12 +19,8 @@ export interface SponsorshipPackage {
   /** Stored on the enquiry; never shown to a visitor. */
   id: string;
   name: string;
-  /**
-   * The price in US dollars, or null for a package with no fixed amount.
-   * A null amount is not zero: nothing has been pledged yet, and the figure
-   * must never be shown or exported as money.
-   */
-  amountUsd: number | null;
+  /** The price in US dollars. Every package this event offers has one. */
+  amountUsd: number;
   /** The benefits, in the words the public form shows. */
   description: string;
   /** Only one sponsor may hold this package. */
@@ -104,31 +100,13 @@ export const SPONSORSHIP_PACKAGES: readonly SponsorshipPackage[] = [
     exclusive: false,
     recurrenceApplies: true,
   },
-  {
-    id: "in_kind",
-    name: "In-kind contribution",
-    amountUsd: null,
-    description: "Offer goods or services instead of money.",
-    exclusive: false,
-    recurrenceApplies: false,
-  },
-  {
-    id: "undecided",
-    name: "Not sure yet",
-    amountUsd: null,
-    description: "Please contact me to talk about the options.",
-    exclusive: false,
-    recurrenceApplies: false,
-  },
 ];
 
-/** The heading, standfirst and small print the package list is shown under. */
+/** The heading and standfirst the package list is shown under. */
 export const SPONSORSHIP_COPY = {
   heading: "Your brand. A child\u2019s future.",
   intro: "Support children\u2019s education through the Thomas D.K. Wahome " +
     "Scholarship Program.",
-  smallPrint: "Printed logo placement subject to production deadlines. " +
-    "Water-station signage subject to availability.",
 } as const;
 
 /**
@@ -155,13 +133,11 @@ export function packageTakesRecurrence(id: unknown): boolean {
  * Builds the pledge fields stored on a sponsor enquiry.
  *
  * The amount comes from the package and only from the package, so an amount
- * typed into a request body is ignored rather than trusted. A package with no
- * fixed figure stores null, never zero: zero would read as a pledge of
- * nothing, and null reads as "no figure yet", which is the truth.
+ * typed into a request body is ignored rather than trusted.
  *
  * The recurrence is forced to a one-time commitment wherever the form does not
- * ask the question, so a crafted request cannot record a Title Sponsor or an
- * in-kind offer as a yearly pledge.
+ * ask the question, so a crafted request cannot record the Title Sponsor’s
+ * one-time commitment as a yearly pledge.
  * @param {unknown} id The package id the visitor chose.
  * @param {unknown} recurrence The recurrence the browser sent.
  * @return {object} The package id and name, the pledged amount with its
@@ -170,8 +146,8 @@ export function packageTakesRecurrence(id: unknown): boolean {
 export function sponsorshipPledgeFields(id: unknown, recurrence: unknown): {
   packageId: string;
   packageName: string;
-  pledgedAmountUsd: number | null;
-  pledgeCurrency: "USD" | null;
+  pledgedAmountUsd: number;
+  pledgeCurrency: "USD";
   recurrence: SponsorshipRecurrence;
 } {
   const chosen = getSponsorshipPackage(id);
@@ -181,13 +157,16 @@ export function sponsorshipPledgeFields(id: unknown, recurrence: unknown): {
     packageId: chosen.id,
     packageName: chosen.name,
     pledgedAmountUsd: chosen.amountUsd,
-    pledgeCurrency: chosen.amountUsd === null ? null : "USD",
+    pledgeCurrency: "USD",
     recurrence: yearly ? "every_year" : "one_time",
   };
 }
 
 /**
  * Formats a package price the way the cards and the admin table show it.
+ *
+ * Null is still accepted: an enquiry filed before packages existed carries no
+ * amount, and the dashboard has to render that as nothing rather than zero.
  * @param {number | null} amountUsd The package amount in US dollars.
  * @return {string} The price, or an empty string when there is no figure.
  */

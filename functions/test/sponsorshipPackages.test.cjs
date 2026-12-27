@@ -26,10 +26,21 @@ describe("the shared sponsorship package list", () => {
         ["silver", 1000],
         ["water_station", 500],
         ["community", 200],
-        ["in_kind", null],
-        ["undecided", null],
       ],
     );
+  });
+
+  it("offers five packages, every one of them priced", () => {
+    assert.equal(SPONSORSHIP_PACKAGES.length, 5);
+    for (const item of SPONSORSHIP_PACKAGES) {
+      assert.equal(typeof item.amountUsd, "number");
+      assert.ok(item.amountUsd > 0, `${item.id} has no price`);
+    }
+  });
+
+  it("no longer offers the in-kind or undecided choices", () => {
+    assert.equal(getSponsorshipPackage("in_kind"), null);
+    assert.equal(getSponsorshipPackage("undecided"), null);
   });
 
   it("names every package exactly once", () => {
@@ -79,43 +90,32 @@ describe("the amount stored for a sponsorship pledge", () => {
     }
   });
 
-  it("records no amount at all for a package that has no fixed price", () => {
-    for (const id of ["in_kind", "undecided"]) {
-      const fields = sponsorshipPledgeFields(id, "every_year");
-      // null, never 0: zero would read as a pledge of nothing, where the
-      // truth is that no figure has been agreed yet.
-      assert.equal(fields.pledgedAmountUsd, null);
-      assert.equal(fields.pledgeCurrency, null);
-    }
-  });
-
   it("refuses a package this event does not offer", () => {
-    assert.throws(
-      () => sponsorshipPledgeFields("platinum", "one_time"),
-      /Choose one of the sponsorship packages/,
-    );
+    for (const id of ["platinum", "in_kind", "undecided", ""]) {
+      assert.throws(
+        () => sponsorshipPledgeFields(id, "one_time"),
+        /Choose one of the sponsorship packages/,
+      );
+    }
     assert.throws(() => sponsorshipPledgeFields(undefined, "one_time"), /package/);
   });
 });
 
 describe("how often a sponsor gives", () => {
-  it("is asked only where the question means something", () => {
+  it("is asked of the four partner packages, and not of Title Sponsor", () => {
     assert.deepEqual(
       SPONSORSHIP_PACKAGES.filter((item) => item.recurrenceApplies).map((item) => item.id),
       ["gold", "silver", "water_station", "community"],
     );
     assert.equal(packageTakesRecurrence("title"), false);
-    assert.equal(packageTakesRecurrence("in_kind"), false);
-    assert.equal(packageTakesRecurrence("undecided"), false);
     assert.equal(packageTakesRecurrence("platinum"), false);
   });
 
-  it("cannot be made yearly on a one-time or no-amount package", () => {
-    // The form hides the question for these; a request that asks for it
-    // anyway is normalised rather than trusted.
-    for (const id of ["title", "in_kind", "undecided"]) {
-      assert.equal(sponsorshipPledgeFields(id, "every_year").recurrence, "one_time");
-    }
+  it("cannot be made yearly on the Title Sponsor's one-time commitment", () => {
+    // The form hides the question for it; a request that asks for a yearly
+    // pledge anyway is normalised rather than trusted. This holds for a
+    // staff edit in the dashboard as much as for the public form.
+    assert.equal(sponsorshipPledgeFields("title", "every_year").recurrence, "one_time");
   });
 
   it("is kept where the visitor was actually asked", () => {
@@ -140,7 +140,9 @@ describe("how a package price is written", () => {
     assert.equal(formatSponsorshipUsd(200), "US$200");
   });
 
-  it("writes nothing for a package with no fixed amount", () => {
+  it("writes nothing for an enquiry that records no amount", () => {
+    // Not a package this event offers: an enquiry filed before packages
+    // existed, which the dashboard still has to render.
     assert.equal(formatSponsorshipUsd(null), "");
   });
 });

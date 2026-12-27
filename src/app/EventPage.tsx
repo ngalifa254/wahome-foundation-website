@@ -6,7 +6,7 @@ import { functions } from "@/lib/firebase";
 import RegistrationForm, { type GroupConfirmation, type RegistrationConfirmation } from "./RegistrationForm";
 import GroupRegistrationOutcome from "./components/GroupRegistrationOutcome";
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
-import {callableMessage} from "../../functions/src/callableErrors";
+import {callableMessage, sponsorFailureMessage} from "../../functions/src/callableErrors";
 import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
 import {
   SPONSORSHIP_COPY,
@@ -86,73 +86,74 @@ function createSponsorSubmissionId(): string {
 /*
  * One sponsorship package, drawn as a card.
  *
- * Every word and every figure comes from the shared package list, so a card
- * cannot offer a price the server would not record. The radio fills the card
- * and is visually hidden: the label is the control, which keeps the whole card
- * clickable while the keyboard and a screen reader still get a real radio.
+ * A real button, not a label wrapping a hidden radio: choosing a package is a
+ * move to the next step rather than a setting, so it should read and behave as
+ * the action it is — reachable by Tab, fired by Enter or Space, and announced
+ * as a button. Every word and figure comes from the shared package list, so a
+ * card cannot offer a price the server would not record.
  */
-function SponsorPackageCard({ item, checked, onChoose }: {
+function SponsorPackageCard({ item, onChoose }: {
   item: SponsorshipPackage;
-  checked: boolean;
   onChoose: (id: string) => void;
 }) {
   const variant = sponsorCardVariant(item.id);
   const price = formatSponsorshipUsd(item.amountUsd);
-  const input = <input
-    type="radio"
-    name="sponsorshipPackage"
-    value={item.id}
-    checked={checked}
-    required
-    onChange={() => onChoose(item.id)}
-  />;
+  const label = `Choose ${item.name}, ${price}`;
 
   if (variant === "title") {
-    return <label className="sp-title">
-      {input}
-      <div className="sp-left">
-        <h3>{item.name}</h3>
+    return <button type="button" className="sp-title" aria-label={label} onClick={() => onChoose(item.id)}>
+      <span className="sp-left">
+        <span className="sp-name">{item.name}</span>
         <span className="sp-price">{price}</span>
         <small>{item.commitment}</small>
-      </div>
-      <div className="sp-right">
-        <div className="sp-rights">{item.rights}</div>
+      </span>
+      <span className="sp-right">
+        <span className="sp-rights">{item.rights}</span>
         <b>{item.editions}</b>
-        <p>{item.description}</p>
+        <span className="sp-copy">{item.description}</span>
         {item.caveat && <em>{item.caveat}</em>}
-      </div>
-    </label>;
+      </span>
+    </button>;
   }
 
-  if (variant === "plain") {
-    return <label className="sp-plain">
-      {input}
-      <h3>{item.name}</h3>
-      <p>{item.description}</p>
-    </label>;
-  }
-
-  return <label className={`sp-card sp-${variant}`}>
-    {input}
-    <h3>{item.name}</h3>
+  return <button type="button" className={`sp-card sp-${variant}`} aria-label={label} onClick={() => onChoose(item.id)}>
+    <span className="sp-name">{item.name}</span>
     <span className="sp-price">{price}</span>
-    <p>{item.description}</p>
-  </label>;
+    <span className="sp-copy">{item.description}</span>
+  </button>;
 }
 
+/*
+ * Becoming a sponsor, in two steps.
+ *
+ * Step one is the packages and nothing else, so all five are on screen at once
+ * on a laptop without scrolling. Step two is the contact details for the
+ * package chosen. Both stay mounted and the hidden one is simply hidden: that
+ * is what makes "Change package" lossless, because everything already typed is
+ * still sitting in the fields, and it keeps the spam-protection widget alive
+ * across a change of mind.
+ */
 function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirmation) => void }) {
   const [status, setStatus] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState("");
+  const [step, setStep] = useState<"package" | "details">("package");
   const [packageId, setPackageId] = useState("");
   const [recurrence, setRecurrence] = useState<SponsorshipRecurrence>("one_time");
   const [needsInvoice, setNeedsInvoice] = useState(false);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
-  // One id per filled-in form. A second click, or a retry after a failed
-  // network call, carries the same id and so returns the first enquiry
-  // instead of filing another one.
+  const detailsHeading = useRef<HTMLHeadingElement>(null);
+  const packagesHeading = useRef<HTMLHeadingElement>(null);
+  // Set once the visitor has been moved to a step, so the first render does
+  // not steal focus from the dialog itself.
+  const hasNavigated = useRef(false);
+  /*
+   * One id per filled-in form, held across retries. A second click, or a retry
+   * after the connection dropped mid-submission, carries the same id, so the
+   * server returns the enquiry it already filed instead of filing another.
+   */
   const submissionId = useRef<string>(createSponsorSubmissionId());
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const configured = Boolean(functions && siteKey);
@@ -160,7 +161,9 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
   const asksRecurrence = chosen?.recurrenceApplies === true;
 
   useEffect(() => {
-    if (!siteKey || !turnstileContainer.current) return;
+    // Rendered the first time step two is shown. The container is never
+    // unmounted afterwards, so the widget survives a change of package.
+    if (!siteKey || step !== "details") return;
     let timer = 0;
     const renderWidget = () => {
       if (!window.turnstile || !turnstileContainer.current || turnstileWidgetId.current) return;
@@ -184,23 +187,45 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
     };
     timer = window.setInterval(renderWidget, 250);
     renderWidget();
-    return () => {
-      window.clearInterval(timer);
-      if (turnstileWidgetId.current) window.turnstile?.remove?.(turnstileWidgetId.current);
-      turnstileWidgetId.current = null;
-    };
-  }, [siteKey]);
+    return () => window.clearInterval(timer);
+  }, [siteKey, step]);
+
+  // The widget itself goes only when the form does.
+  useEffect(() => () => {
+    if (turnstileWidgetId.current) window.turnstile?.remove?.(turnstileWidgetId.current);
+    turnstileWidgetId.current = null;
+  }, []);
+
+  /*
+   * Each step begins at its own heading: the visitor is reading from the top
+   * of a new question, and someone on a keyboard or a screen reader is told
+   * where they have landed rather than left where the last click was.
+   */
+  useEffect(() => {
+    if (!hasNavigated.current) return;
+    const heading = step === "details" ? detailsHeading.current : packagesHeading.current;
+    heading?.focus();
+    heading?.closest(".run-dialog-content")?.scrollTo({top: 0});
+  }, [step]);
 
   /*
    * A package that is not asked the yearly question is always a one-time
-   * commitment. Resetting here means switching from Gold to Title Sponsor
-   * cannot leave "every year" selected behind the hidden control; the server
-   * normalises it as well, so neither side depends on the other getting it
-   * right.
+   * commitment, so switching to Title Sponsor cannot leave "every year"
+   * selected behind a control nobody can see. The server normalises it too:
+   * neither side depends on the other getting it right.
    */
   const choosePackage = (id: string) => {
     setPackageId(id);
     if (!packageTakesRecurrence(id)) setRecurrence("one_time");
+    setStatus("");
+    hasNavigated.current = true;
+    setStep("details");
+  };
+
+  const changePackage = () => {
+    setStatus("");
+    hasNavigated.current = true;
+    setStep("package");
   };
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -242,7 +267,7 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
     };
 
     setIsSubmitting(true);
-    setStatus("Submitting your inquiry…");
+    setStatus("Submitting your enquiry…");
     try {
       const submitInquiry = httpsCallable<typeof input, { inquiryId: string }>(functions, "submitSponsorInquiry");
       const response = await submitInquiry(input);
@@ -257,8 +282,13 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
         exclusive: chosen.exclusive,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Your inquiry could not be submitted. Please try again.";
-      setStatus(message);
+      /*
+       * Nothing is cleared. When the submission never reached the server the
+       * visitor is told their details are still here and asked to try again,
+       * and the retry carries the same submission id, so the enquiry that may
+       * already have been written is returned rather than duplicated.
+       */
+      setStatus(sponsorFailureMessage(error, "Your enquiry could not be submitted. Please try again."));
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
     } finally {
@@ -266,58 +296,64 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
     }
   }
 
-  return <form className="run-form" onSubmit={handleSubmit}>
-    <div className="run-form-heading"><span className="eyebrow">Partner with the run</span><h2>Become a Sponsor</h2><p>Choose a sponsorship package and tell us a little about your organization. Your enquiry will be saved for the Foundation team to follow up; submitting it does not confirm sponsorship, and no payment is taken here.</p></div>
-
-    <fieldset className="sponsor-packages run-form-packages" aria-labelledby="sponsor-packages-heading">
-      <h2 id="sponsor-packages-heading">{SPONSORSHIP_COPY.heading}</h2>
-      <p className="sp-intro">{SPONSORSHIP_COPY.intro}</p>
-      <div className="sp-grid">
-        {SPONSORSHIP_PACKAGES.map((item) => <SponsorPackageCard
-          key={item.id}
-          item={item}
-          checked={packageId === item.id}
-          onChoose={choosePackage}
-        />)}
-      </div>
-      <p className="sp-note">{SPONSORSHIP_COPY.smallPrint}</p>
-    </fieldset>
-
-    {chosen && <p className="run-sponsor-chosen" role="status" aria-live="polite">
-      You have chosen <strong>{describeSponsorshipChoice(chosen.id, recurrence)}</strong>. Nothing is paid here — the Foundation will be in touch to confirm it and share payment details.
-      {chosen.exclusive && <span className="run-sponsor-exclusive">Only one organization can be Title Sponsor, so this package is subject to confirmation.</span>}
-    </p>}
-
-    {asksRecurrence && <fieldset className="run-sponsor-fieldset">
-      <legend>How often would you like to give? *</legend>
-      <div className="run-sponsor-choices">
-        <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="one_time" checked={recurrence === "one_time"} onChange={() => setRecurrence("one_time")} />This year only</label>
-        <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="every_year" checked={recurrence === "every_year"} onChange={() => setRecurrence("every_year")} />Every year</label>
-      </div>
-    </fieldset>}
-
-    <div className="run-form-grid">
-      <SponsorField id="sponsor-contact" name="contactName" label="Contact name" autoComplete="name" />
-      <SponsorField id="sponsor-organization" name="organization" label="Organization (optional)" required={false} autoComplete="organization" />
-      <SponsorField id="sponsor-email" name="contactEmail" label="Email" type="email" autoComplete="email" />
-      <SponsorField id="sponsor-phone" name="contactPhone" label="Phone" type="tel" autoComplete="tel" />
-      <div className={`${fieldClass} run-field-wide`}>
-        <label htmlFor="sponsor-message">{chosen?.id === "in_kind" ? "What would you like to give? *" : "How would you like to support the event? *"}</label>
-        <textarea id="sponsor-message" name="supportMessage" rows={5} minLength={10} maxLength={2000} required />
-      </div>
+  return <form className={`run-form run-form-sponsor${step === "package" ? " run-form-choosing" : ""}`} onSubmit={handleSubmit}>
+    <div hidden={step !== "package"}>
+      <fieldset className="sponsor-packages" aria-labelledby="sponsor-packages-heading">
+        <h2 id="sponsor-packages-heading" ref={packagesHeading} tabIndex={-1}>{SPONSORSHIP_COPY.heading}</h2>
+        <p className="sp-intro">{SPONSORSHIP_COPY.intro}</p>
+        <div className="sp-grid">
+          {SPONSORSHIP_PACKAGES.map((item) => <SponsorPackageCard key={item.id} item={item} onChoose={choosePackage} />)}
+        </div>
+      </fieldset>
     </div>
 
-    <label className="run-consent"><input type="checkbox" name="needsInvoice" checked={needsInvoice} onChange={(event) => setNeedsInvoice(event.target.checked)} />I need an invoice</label>
-    {needsInvoice && <div className="run-form-grid">
-      <SponsorField id="sponsor-billing-organization" name="billingOrganization" label="Billing organisation name" autoComplete="organization" />
-      <SponsorField id="sponsor-billing-email" name="billingEmail" label="Billing email" type="email" autoComplete="email" />
-    </div>}
+    <div hidden={step !== "details"}>
+      <div className="run-sponsor-chosen">
+        <div>
+          <span className="eyebrow">Your package</span>
+          <strong>{chosen ? describeSponsorshipChoice(chosen.id, recurrence) : ""}</strong>
+          {chosen?.exclusive && <span className="run-sponsor-exclusive">Only one organization can be Title Sponsor, so this is subject to confirmation.</span>}
+        </div>
+        <button type="button" className="run-sponsor-change" onClick={changePackage}>Change package</button>
+      </div>
 
-    {siteKey && <div ref={turnstileContainer} />}
-    {turnstileError && <p className="run-form-status" role="alert">{turnstileError}</p>}
-    {!configured && <p className="run-form-status" role="status">Sponsor inquiry submission is not configured in this environment.</p>}
-    <button className="button button-green" type="submit" disabled={isSubmitting || !configured}>{isSubmitting ? "Submitting…" : "Send sponsor inquiry"} <ArrowRight size={17} /></button>
-    <p className="run-form-status" role="status" aria-live="polite">{status}</p>
+      <h2 className="run-sponsor-step-heading" ref={detailsHeading} tabIndex={-1}>Your details</h2>
+      <p className="run-sponsor-step-note">No payment is taken here. The Foundation will be in touch to confirm your package and share the payment details.</p>
+
+      <div className="run-form-grid">
+        <SponsorField id="sponsor-contact" name="contactName" label="Contact name" autoComplete="name" />
+        <SponsorField id="sponsor-organization" name="organization" label="Organization (optional)" required={false} autoComplete="organization" />
+        <SponsorField id="sponsor-email" name="contactEmail" label="Email" type="email" autoComplete="email" />
+        <SponsorField id="sponsor-phone" name="contactPhone" label="Phone" type="tel" autoComplete="tel" />
+      </div>
+
+      {asksRecurrence && <fieldset className="run-sponsor-fieldset">
+        <legend>How often would you like to give? *</legend>
+        <div className="run-sponsor-choices">
+          <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="one_time" checked={recurrence === "one_time"} onChange={() => setRecurrence("one_time")} />This year only</label>
+          <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="every_year" checked={recurrence === "every_year"} onChange={() => setRecurrence("every_year")} />Every year</label>
+        </div>
+      </fieldset>}
+
+      <label className="run-consent"><input type="checkbox" name="needsInvoice" checked={needsInvoice} onChange={(event) => setNeedsInvoice(event.target.checked)} />I need an invoice</label>
+      {needsInvoice && <div className="run-form-grid">
+        <SponsorField id="sponsor-billing-organization" name="billingOrganization" label="Billing organisation name" autoComplete="organization" />
+        <SponsorField id="sponsor-billing-email" name="billingEmail" label="Billing email" type="email" autoComplete="email" />
+      </div>}
+
+      <div className="run-form-grid">
+        <div className={`${fieldClass} run-field-wide`}>
+          <label htmlFor="sponsor-message">Anything else we should know? (optional)</label>
+          <textarea id="sponsor-message" name="supportMessage" rows={3} maxLength={2000} />
+        </div>
+      </div>
+
+      {siteKey && <div ref={turnstileContainer} className="run-sponsor-turnstile" />}
+      {turnstileError && <p className="run-form-status" role="alert">{turnstileError}</p>}
+      {!configured && <p className="run-form-status" role="status">Sponsor inquiry submission is not configured in this environment.</p>}
+      <button className="button button-green" type="submit" disabled={isSubmitting || !configured}>{isSubmitting ? "Submitting…" : "Submit"} <ArrowRight size={17} /></button>
+      <p className="run-form-status" role="status" aria-live="polite">{status}</p>
+    </div>
   </form>;
 }
 

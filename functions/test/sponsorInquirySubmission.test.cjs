@@ -112,6 +112,18 @@ describe("a sponsor enquiry is a pledge, never a payment", () => {
   it("files the enquiry as new, for staff to follow up", () => {
     assert.match(submit, /status: "new",/);
   });
+
+  it("accepts an enquiry with no message, because the package says enough", () => {
+    assert.ok(
+      !submit.includes("requiredText(data, \"supportMessage\""),
+      "The message must not be required: the package is the enquiry.",
+    );
+    assert.match(
+      submit,
+      /const supportMessage = typeof supportMessageValue === "string" \?/,
+      "A missing message must become an empty one, not a refusal.",
+    );
+  });
 });
 
 describe("a repeated sponsor submission", () => {
@@ -218,14 +230,49 @@ describe("what the dashboard is given back", () => {
 describe("a staff correction to a sponsor enquiry", () => {
   const update = callableSource("updateSponsorInquiry");
 
-  it("cannot change the package or its amount", () => {
-    for (const field of ["packageId", "packageName", "pledgedAmountUsd", "pledgeCurrency"]) {
+  it("may move the enquiry to another package", () => {
+    assert.match(
+      update,
+      /const chosenPackage = getSponsorshipPackage\(packageValue\);/,
+      "A staff edit must look the package up in the shared list.",
+    );
+    assert.match(
+      update,
+      /packageFields = sponsorshipPledgeFields\(chosenPackage\.id, recurrenceValue\);/,
+      "The new amount must be built by the same function the public form uses.",
+    );
+  });
+
+  it("sets the amount from the package, never from the request", () => {
+    for (const field of [
+      "data.pledgedAmountUsd",
+      "data.amount",
+      "data.amountUsd",
+      "data.pledgeCurrency",
+    ]) {
       assert.ok(
-        !update.includes(`${field}:`),
-        `updateSponsorInquiry must not write ${field}. The amount is the ` +
-        "package, so changing one in a text field would break the other.",
+        !update.includes(field),
+        `updateSponsorInquiry must not read ${field}. Staff choose a ` +
+        "package; the figure that goes with it is not theirs to type.",
       );
     }
+  });
+
+  it("refuses a package this event does not offer", () => {
+    assert.match(
+      update,
+      /if \(!chosenPackage\) \{\s*\n\s*throw new HttpsError\("invalid-argument"/,
+    );
+  });
+
+  it("records who changed the package and when", () => {
+    assert.match(
+      update,
+      /if \(stored\.packageId !== chosenPackage\.id\) \{\s*\n\s*packageFields\.packageChangedAt = FieldValue\.serverTimestamp\(\);\s*\n\s*packageFields\.packageChangedBy = uid;/,
+      "A changed figure nobody can account for is worse than no figure.",
+    );
+    assert.match(update, /updatedBy: uid,/);
+    assert.match(update, /updatedAt: FieldValue\.serverTimestamp\(\),/);
   });
 
   it("validates a corrected billing email like any other address", () => {

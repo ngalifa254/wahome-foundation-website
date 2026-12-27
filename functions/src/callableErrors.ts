@@ -14,10 +14,24 @@
  * codes that only ever mean the round trip failed.
  */
 
-/** Shown whenever the submission never reached the server. */
-export const UNREACHABLE_MESSAGE =
-  "We couldn't confirm your registration. Your details are still here. " +
-  "Check your connection and try again.";
+/**
+ * The one reassurance both public forms give when the submission never
+ * reached the server: nothing was lost, and trying again is safe. One
+ * sentence pattern, so the race form and the sponsor form cannot drift apart
+ * on the thing a person most needs to be told.
+ * @param {string} what What they were submitting, named as they would name it.
+ * @return {string} The message to show.
+ */
+export function unreachableMessage(what: string): string {
+  return `We couldn't confirm your ${what}. Your details are still here. ` +
+    "Check your connection and try again.";
+}
+
+/** Shown whenever a registration never reached the server. */
+export const UNREACHABLE_MESSAGE = unreachableMessage("registration");
+
+/** Shown whenever a sponsor enquiry never reached the server. */
+export const UNREACHABLE_ENQUIRY_MESSAGE = unreachableMessage("enquiry");
 
 /**
  * Whether this failure means the server was never reached.
@@ -97,5 +111,23 @@ export function registrationFailureMessage(
    * an Error, but not every thrown thing is, and the server's wording is
    * worth more than a generic fallback wherever it can be found.
    */
+  return callableMessage(error, fallback);
+}
+
+/**
+ * The message to show when a sponsor enquiry fails.
+ *
+ * The same handling the race form gives a dropped connection, in the sponsor
+ * form's own words: the details stay on screen, and the retry carries the
+ * same submission id, so trying again cannot file a second enquiry.
+ * @param {unknown} error Whatever the callable threw.
+ * @param {string} fallback What to say when there is nothing better.
+ * @return {string} The message for the person who submitted the form.
+ */
+export function sponsorFailureMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  if (isUnreachableServer(error)) return UNREACHABLE_ENQUIRY_MESSAGE;
   return callableMessage(error, fallback);
 }

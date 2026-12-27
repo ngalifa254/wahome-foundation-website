@@ -30,10 +30,10 @@ export type { SponsorshipPackage, SponsorshipRecurrence };
 
 /*
  * How each card is drawn. "title" is the full-width navy panel with the
- * slanted green block; "green" and "blue" are the coloured side bars; "plain"
- * is the quieter card for the two packages that carry no amount.
+ * slanted green block; "green" and "blue" are the coloured side bars on the
+ * four partner cards.
  */
-export type SponsorCardVariant = "title" | "green" | "blue" | "plain";
+export type SponsorCardVariant = "title" | "green" | "blue";
 
 const CARD_VARIANTS: Record<string, SponsorCardVariant> = {
   title: "title",
@@ -41,27 +41,20 @@ const CARD_VARIANTS: Record<string, SponsorCardVariant> = {
   silver: "blue",
   water_station: "blue",
   community: "green",
-  in_kind: "plain",
-  undecided: "plain",
 };
 
-/** The card colour for a package; anything unlisted is drawn plain. */
+/** The card colour for a package. */
 export function sponsorCardVariant(id: string): SponsorCardVariant {
-  return CARD_VARIANTS[id] ?? "plain";
+  return CARD_VARIANTS[id] ?? "green";
 }
 
-/**
- * What the confirmation and the review line call the chosen package.
- * A package with no fixed amount says so in words rather than showing a
- * figure, so nothing on the page can be read as a price that is not one.
- */
+/** What the step 2 summary and the confirmation call the chosen package. */
 export function describeSponsorshipChoice(
   packageId: string,
   recurrence: SponsorshipRecurrence,
 ): string {
   const chosen = getSponsorshipPackage(packageId);
   if (!chosen) return "";
-  if (chosen.amountUsd === null) return chosen.name;
   const price = formatSponsorshipUsd(chosen.amountUsd);
   return chosen.recurrenceApplies && recurrence === "every_year" ?
     `${chosen.name} — ${price} every year` :
