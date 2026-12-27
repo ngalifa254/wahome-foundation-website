@@ -19,6 +19,7 @@ import {sortAdminTeam, toAdminTeamRow, type AdminAuthDetails, type AdminTeamRow}
 import {PayPalCaptureRefused} from "./paypalCaptureIssues.js";
 import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findPayPalCaptureIdByOrderId, getPayPalCapture, getPayPalOrder, verifyPayPalWebhook, type PayPalOrderResult, type PayPalWebhookEvent} from "./paypalClient.js";
 import {createRaceOrderForRegistration, expectedRaceCaptureUsd, formatRaceUsdPrice, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
+import {getSponsorshipPackage, sponsorshipPledgeFields} from "./sponsorshipPackages.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
 import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
 
@@ -3247,6 +3248,43 @@ export const submitSponsorInquiry = onCall({
   if (supportMessage.length < 10) {
     throw new HttpsError("invalid-argument", "Please tell us a little more about how you would like to support the event.");
   }
+
+  /*
+   * The package, and with it the money.
+   *
+   * The browser sends an id and nothing else about the amount:
+   * sponsorshipPledgeFields reads the figure out of the shared package list,
+   * so a request that carries its own amount, or that asks for a yearly
+   * pledge on a one-time package, changes nothing about what is stored.
+   */
+  const chosenPackage = getSponsorshipPackage(data.sponsorshipPackage);
+  if (!chosenPackage) {
+    throw new HttpsError("invalid-argument", "Choose one of the sponsorship packages.");
+  }
+  const pledge = sponsorshipPledgeFields(chosenPackage.id, data.recurrence);
+
+  /*
+   * Billing details, kept only when an invoice was actually asked for, so no
+   * enquiry carries a billing address nobody asked us to invoice.
+   */
+  const needsInvoice = data.needsInvoice === true;
+  const billingOrganization = needsInvoice ?
+    requiredText(data, "billingOrganization", 150) :
+    null;
+  const billingEmail = needsInvoice ? validateEmail(data.billingEmail) : null;
+
+  /*
+   * The id that makes a repeat submission safe. A double-click or a retry
+   * after a dropped connection carries the same id, and the transaction below
+   * returns the enquiry it already filed instead of filing a second one.
+   * An older browser that sends none still gets through, with no protection,
+   * exactly as every sponsor enquiry did before this.
+   */
+  const submissionId = typeof data.submissionId === "string" &&
+    data.submissionId.trim().length > 0 &&
+    data.submissionId.trim().length <= 100 ?
+    data.submissionId.trim() :
+    "";
   const token = data.turnstileToken;
   if (typeof token !== "string" || token.length === 0 || token.length > 2048) {
     throw new HttpsError("failed-precondition", "Complete the spam protection check before submitting.");
@@ -3262,7 +3300,12 @@ export const submitSponsorInquiry = onCall({
   const originHeader = request.rawRequest.headers.origin;
   await verifyTurnstile(token, secret, "event_sponsor_inquiry", typeof originHeader === "string" ? originHeader : undefined);
 
-  const inquiry = await db.collection("eventSponsorshipInquiries").add({
+  /*
+   * A pledge, and never a payment. No paymentStatus, no paidAt, no amount in
+   * any field a report reads: the figure is stored as pledgedAmountUsd so
+   * that nothing can add an enquiry to money received.
+   */
+  const inquiryFields = {
     eventSlug,
     submittedAt: FieldValue.serverTimestamp(),
     contactName,
@@ -3270,10 +3313,39 @@ export const submitSponsorInquiry = onCall({
     contactEmail,
     contactPhone,
     supportMessage,
+    ...pledge,
+    needsInvoice,
+    billingOrganization,
+    billingEmail,
     status: "new",
-  });
+  };
 
-  return {inquiryId: inquiry.id};
+  if (!submissionId) {
+    const inquiry = await db.collection("eventSponsorshipInquiries")
+      .add(inquiryFields);
+    return {inquiryId: inquiry.id};
+  }
+
+  const submissionRef = db.collection("sponsorInquirySubmissions")
+    .doc(submissionId);
+  const inquiryRef = db.collection("eventSponsorshipInquiries").doc();
+  return await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(submissionRef);
+    // A replay of the same submission returns the enquiry it already filed.
+    if (existing.exists) {
+      return {
+        inquiryId: String(existing.data()?.inquiryId || ""),
+        duplicateSubmission: true,
+      };
+    }
+    transaction.set(inquiryRef, inquiryFields);
+    // create, not set: two submissions racing cannot both win.
+    transaction.create(submissionRef, {
+      inquiryId: inquiryRef.id,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return {inquiryId: inquiryRef.id};
+  });
 });
 
 export const listSponsorInquiries = onCall(async (request) => {
@@ -3294,6 +3366,20 @@ export const listSponsorInquiries = onCall(async (request) => {
       contactEmail: typeof data.contactEmail === "string" ? data.contactEmail : "",
       contactPhone: typeof data.contactPhone === "string" ? data.contactPhone : "",
       supportMessage: typeof data.supportMessage === "string" ? data.supportMessage : "",
+      /*
+       * The package fields, absent from every enquiry filed before packages
+       * existed. Those read back as an empty id and a null amount, which the
+       * dashboard shows as "Not recorded" rather than inventing a package or
+       * a figure for a record that never had one.
+       */
+      packageId: typeof data.packageId === "string" ? data.packageId : "",
+      packageName: typeof data.packageName === "string" ? data.packageName : "",
+      pledgedAmountUsd: typeof data.pledgedAmountUsd === "number" &&
+        Number.isFinite(data.pledgedAmountUsd) ? data.pledgedAmountUsd : null,
+      recurrence: data.recurrence === "every_year" ? "every_year" : "one_time",
+      needsInvoice: data.needsInvoice === true,
+      billingOrganization: typeof data.billingOrganization === "string" ? data.billingOrganization : "",
+      billingEmail: typeof data.billingEmail === "string" ? data.billingEmail : "",
       status: typeof data.status === "string" ? data.status : "new",
       submittedAt,
     };
@@ -3370,12 +3456,28 @@ export const updateSponsorInquiry = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Choose a valid status.");
   }
 
+  /*
+   * Billing details are the one new thing staff may correct: an invoice sent
+   * to a mistyped address is as useless as an unanswerable enquiry. The
+   * package and its amount are not editable here, because the amount is the
+   * package. Moving a sponsor to a different package means a different
+   * pledge, and that is a decision for the Foundation, not a text field.
+   */
+  const needsInvoice = data.needsInvoice === undefined ?
+    undefined :
+    data.needsInvoice === true;
+  const billingEmailValue = optionalText("billingEmail", 254);
+  if (billingEmailValue) validateEmail(billingEmailValue);
+
   await inquiryRef.update({
     contactName,
     contactEmail,
     organization: optionalText("organization", 150),
     contactPhone: optionalText("contactPhone", 40),
     supportMessage: optionalText("supportMessage", 2000),
+    ...(needsInvoice === undefined ? {} : {needsInvoice}),
+    ...(data.billingOrganization === undefined ? {} : {billingOrganization: optionalText("billingOrganization", 150)}),
+    ...(data.billingEmail === undefined ? {} : {billingEmail: billingEmailValue}),
     ...(status === undefined ? {} : {status}),
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: uid,

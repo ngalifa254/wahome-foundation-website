@@ -139,6 +139,8 @@
 .run-sponsor-confirmation .eyebrow { color:#27814b; }
 .run-sponsor-confirmation h2 { margin:8px 0 10px; color:var(--ink); font-size:clamp(24px,3vw,32px); line-height:1.25; }
 .run-sponsor-confirmation p { max-width:500px; color:var(--quiet); font-size:var(--type-small); line-height:1.7; }
+.run-sponsor-confirmation .run-sponsor-package { margin-bottom:10px; color:var(--ink); font-size:var(--type-small); }
+.run-sponsor-confirmation p + p { margin-top:10px; }
 .run-sponsor-confirmation .run-sponsor-reference { margin-top:12px; overflow-wrap:anywhere; }
 .run-sponsor-confirmation .button { margin-top:12px; }
 @media(max-width:960px) {
@@ -283,3 +285,118 @@
   .run-confirmation-page { padding-block: 20px 44px; }
 }
 
+
+/*
+ * The sponsorship package cards.
+ *
+ * A direct translation of the approved design. Every selector sits under
+ * .sponsor-packages and every custom property is prefixed sp-, so this block
+ * cannot reach anything else on the site: the page's own --green and --blue
+ * are left alone, and no bare element or utility class is styled globally.
+ *
+ * The breakpoint is a container query, not a media query, because these cards
+ * drop to one column when the form they sit in is narrow — which happens in
+ * the dialog long before the viewport itself is narrow.
+ */
+.sponsor-packages {
+  --sp-green:#68ad12; --sp-green-text:#5a990d; --sp-blue:#04b8ed; --sp-blue-text:#0586ab; --sp-navy:#07315b; --sp-lime:#9be336;
+  box-sizing:border-box; margin:0 auto; max-width:1160px; padding:24px 38px; border:0; background:#f7f9f4; color:var(--sp-navy);
+  font:400 19px/1.35 Montserrat,sans-serif; container-type:inline-size;
+}
+.sponsor-packages * { box-sizing:border-box; }
+/*
+ * The design sets type on .sponsor-packages and lets it inherit. The site
+ * styles bare p, b and em elsewhere, which would otherwise reach in here and
+ * change the wrapping, so each is put back to inheriting the block’s own
+ * size and to the 1.35 the design asks for. A unitless 1.35, not inherit: a
+ * computed line-height in pixels would not scale with each element’s size.
+ */
+.sponsor-packages p,.sponsor-packages b,.sponsor-packages em,.sponsor-packages small { font-size:inherit; line-height:1.35; }
+/* A card is a <label>, which the app styles as a form label elsewhere. */
+.sponsor-packages label { font-family:inherit; font-size:inherit; font-weight:inherit; line-height:1.35; }
+/*
+ * :is() rather than a plain descendant selector, so these beat the page’s own
+ * heading rules (.inner-page h2 sets a font-family of its own) without an
+ * !important and without depending on which stylesheet loads last.
+ */
+.sponsor-packages :is(h2,h3,.sp-price,.sp-rights) { font-family:"Barlow Condensed",sans-serif; text-transform:uppercase; margin:0; line-height:1; letter-spacing:normal; }
+.sponsor-packages :is(h2) { font-size:37px; font-weight:700; color:var(--sp-navy); }
+/*
+ * The one !important in this block, and the only way to win without editing
+ * a rule other pages rely on: .inner-page h2 forces Montserrat with its own
+ * !important, and this heading is drawn in Barlow Condensed. Scoped to this
+ * fieldset, so no other heading on the site is touched.
+ */
+.sponsor-packages :is(h2) { font-family:"Barlow Condensed",sans-serif !important; }
+.sponsor-packages .sp-intro { margin:9px 0 18px; font-size:23px; color:var(--sp-navy); line-height:1.35; }
+.sponsor-packages .sp-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px 18px; }
+.sponsor-packages label { position:relative; display:block; cursor:pointer; background:#fff; }
+.sponsor-packages input { position:absolute; opacity:0; width:100%; height:100%; inset:0; margin:0; cursor:pointer; }
+.sponsor-packages :is(h3) { font-size:32px; font-weight:700; color:inherit; }
+.sponsor-packages .sp-price { display:block; font-weight:800; font-style:italic; font-size:50px; margin:3px 0 6px; }
+.sponsor-packages p { margin:0; }
+/* Left bar cards */
+.sponsor-packages .sp-card { min-height:192px; padding:12px 24px 18px 14px; border-left:9px solid var(--sp-bar); }
+.sponsor-packages .sp-green { --sp-bar:var(--sp-green); --sp-ink:var(--sp-green-text); }
+.sponsor-packages .sp-blue { --sp-bar:var(--sp-blue); --sp-ink:var(--sp-blue-text); }
+.sponsor-packages .sp-card .sp-price { color:var(--sp-ink); }
+/* Title sponsor */
+.sponsor-packages .sp-title { grid-column:1/-1; display:grid; grid-template-columns:33.7% 1fr; min-height:194px; background:var(--sp-navy); color:#fff; }
+.sponsor-packages .sp-left { background:var(--sp-green); padding:14px 24px; clip-path:polygon(0 0,100% 0,86.5% 100%,0 100%); }
+.sponsor-packages .sp-left .sp-price { font-size:59px; margin:8px 0 20px -3px; }
+.sponsor-packages .sp-left small { font-size:16.5px; font-weight:700; text-transform:uppercase; }
+.sponsor-packages .sp-right { padding:17px 32px 18px 21px; }
+.sponsor-packages .sp-rights { color:var(--sp-lime); font-size:34px; font-weight:700; }
+.sponsor-packages .sp-right b { display:block; font-size:21px; margin:8px 0 12px; text-transform:uppercase; }
+.sponsor-packages .sp-right em { display:block; margin-top:8px; font-size:15px; font-style:normal; opacity:.85; }
+/* Extra choices, not on the poster */
+.sponsor-packages .sp-plain { padding:14px 48px 14px 14px; border-left:9px solid #b9c4cf; font-size:16px; }
+.sponsor-packages .sp-plain h3 { font-size:25px; margin-bottom:4px; }
+.sponsor-packages .sp-note { margin-top:14px; font-size:15.5px; color:#4b5b6b; line-height:1.35; }
+/* Selected and keyboard focus */
+.sponsor-packages label:hover { outline:2px solid #8ba0b5; }
+.sponsor-packages label:has(:checked) { outline:4px solid var(--sp-navy); }
+.sponsor-packages .sp-title:has(:checked) { outline-offset:3px; }
+.sponsor-packages label:has(:focus-visible) { box-shadow:0 0 0 8px var(--sp-blue); }
+.sponsor-packages label:has(:checked)::after { content:"\2713"; position:absolute; top:12px; right:12px; width:30px; height:30px; border-radius:50%;
+  background:var(--sp-navy); color:#fff; font:700 18px/30px Montserrat,sans-serif; text-align:center; }
+.sponsor-packages .sp-title:has(:checked)::after { background:#fff; color:var(--sp-navy); }
+@container (max-width:760px) {
+  .sponsor-packages .sp-grid,.sponsor-packages .sp-title { grid-template-columns:1fr; }
+  .sponsor-packages .sp-card { min-height:0; }
+  .sponsor-packages :is(h2) { font-size:32px; }
+  .sponsor-packages .sp-intro { font-size:18px; }
+  .sponsor-packages .sp-grid { font-size:17px; }
+  .sponsor-packages .sp-left { padding-bottom:34px; clip-path:polygon(0 0,100% 0,100% calc(100% - 20px),0 100%); }
+  .sponsor-packages .sp-left .sp-price { margin-bottom:10px; }
+  .sponsor-packages .sp-right { padding:12px 24px 20px; }
+}
+@media (max-width:600px) { .sponsor-packages { padding:20px 16px; } }
+/*
+ * On a phone the dialog is the whole screen, and the design draws these cards
+ * edge to edge. The fieldset reaches back through the dialog’s content
+ * padding (12px) and the form’s own padding (22px at this width) to get that
+ * full measure. The ordinary fields below keep the padding the site gives
+ * them, so only the package block is pulled out.
+ */
+@media (max-width:600px) {
+  .run-dialog-sponsor .run-form-packages { margin-inline:calc(-1 * (22px + 12px)); }
+}
+
+/*
+ * The sponsor dialog is wider than the registration one so the cards get the
+ * room the design draws them in: at this width the fieldset reaches its own
+ * 1160px maximum and the grid stays two cards across, instead of tripping the
+ * container query and stacking on a desktop screen.
+ */
+.run-dialog-sponsor { width:min(100%,1298px); }
+/* The package block spans the form's padding; the ordinary fields keep it. */
+.run-form-packages { margin:0 0 26px; }
+.run-sponsor-fieldset { margin:0 0 20px; border:0; padding:0; }
+.run-sponsor-fieldset legend { margin:0 0 10px; padding:0; color:var(--ink); font-size:var(--type-caption); font-weight:600; line-height:1.5; }
+.run-sponsor-choices { display:flex; flex-wrap:wrap; gap:10px 22px; }
+.run-sponsor-choice { display:inline-flex; align-items:center; gap:9px; color:var(--ink); font-size:var(--type-small); line-height:1.6; cursor:pointer; }
+.run-sponsor-choice input { flex:0 0 18px; width:18px; height:18px; margin:0; accent-color:var(--green); }
+.run-sponsor-chosen { margin:0 0 20px; border-left:3px solid var(--green); background:#f3f8f5; padding:12px 16px; font-size:var(--type-caption); line-height:1.7; }
+.run-sponsor-chosen strong { color:var(--ink); }
+.run-sponsor-exclusive { display:block; margin-top:4px; color:var(--quiet); }

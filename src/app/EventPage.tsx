@@ -8,6 +8,17 @@ import GroupRegistrationOutcome from "./components/GroupRegistrationOutcome";
 import PayPalCheckoutButton from "./components/PayPalCheckoutButton";
 import {callableMessage} from "../../functions/src/callableErrors";
 import { PAID_RACE_TIERS, formatKes, formatUsd, formatUsdAmount, tierKes, tierPriceLine, tierUsd } from "@/lib/racePricing";
+import {
+  SPONSORSHIP_COPY,
+  SPONSORSHIP_PACKAGES,
+  describeSponsorshipChoice,
+  formatSponsorshipUsd,
+  getSponsorshipPackage,
+  packageTakesRecurrence,
+  sponsorCardVariant,
+  type SponsorshipPackage,
+  type SponsorshipRecurrence,
+} from "@/lib/sponsorshipPackages";
 
 declare global {
   interface Window {
@@ -28,6 +39,18 @@ declare global {
 type Category = "Children's Fun Run" | "5KM Run/Walk" | "10KM Run" | "21KM Half Marathon";
 type PaidRegistrationTier = "Regular" | "VIP" | "VVIP";
 export type EventDialog = "registration" | "sponsor";
+
+/*
+ * What the page shows once an enquiry is filed: the reference, the package in
+ * the words the visitor chose it by, and whether that package is the exclusive
+ * one. Carrying the package through means the confirmation names it without
+ * the page having to look it up again.
+ */
+export interface SponsorConfirmation {
+  inquiryId: string;
+  packageSummary: string;
+  exclusive: boolean;
+}
 
 const fieldClass = "run-field";
 
@@ -52,15 +75,89 @@ function SponsorField({
   </div>;
 }
 
-function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }) {
+/** A fresh id for one filled-in form, so a retry is not a second enquiry. */
+function createSponsorSubmissionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sponsor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/*
+ * One sponsorship package, drawn as a card.
+ *
+ * Every word and every figure comes from the shared package list, so a card
+ * cannot offer a price the server would not record. The radio fills the card
+ * and is visually hidden: the label is the control, which keeps the whole card
+ * clickable while the keyboard and a screen reader still get a real radio.
+ */
+function SponsorPackageCard({ item, checked, onChoose }: {
+  item: SponsorshipPackage;
+  checked: boolean;
+  onChoose: (id: string) => void;
+}) {
+  const variant = sponsorCardVariant(item.id);
+  const price = formatSponsorshipUsd(item.amountUsd);
+  const input = <input
+    type="radio"
+    name="sponsorshipPackage"
+    value={item.id}
+    checked={checked}
+    required
+    onChange={() => onChoose(item.id)}
+  />;
+
+  if (variant === "title") {
+    return <label className="sp-title">
+      {input}
+      <div className="sp-left">
+        <h3>{item.name}</h3>
+        <span className="sp-price">{price}</span>
+        <small>{item.commitment}</small>
+      </div>
+      <div className="sp-right">
+        <div className="sp-rights">{item.rights}</div>
+        <b>{item.editions}</b>
+        <p>{item.description}</p>
+        {item.caveat && <em>{item.caveat}</em>}
+      </div>
+    </label>;
+  }
+
+  if (variant === "plain") {
+    return <label className="sp-plain">
+      {input}
+      <h3>{item.name}</h3>
+      <p>{item.description}</p>
+    </label>;
+  }
+
+  return <label className={`sp-card sp-${variant}`}>
+    {input}
+    <h3>{item.name}</h3>
+    <span className="sp-price">{price}</span>
+    <p>{item.description}</p>
+  </label>;
+}
+
+function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirmation) => void }) {
   const [status, setStatus] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState("");
+  const [packageId, setPackageId] = useState("");
+  const [recurrence, setRecurrence] = useState<SponsorshipRecurrence>("one_time");
+  const [needsInvoice, setNeedsInvoice] = useState(false);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
+  // One id per filled-in form. A second click, or a retry after a failed
+  // network call, carries the same id and so returns the first enquiry
+  // instead of filing another one.
+  const submissionId = useRef<string>(createSponsorSubmissionId());
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const configured = Boolean(functions && siteKey);
+  const chosen = getSponsorshipPackage(packageId);
+  const asksRecurrence = chosen?.recurrenceApplies === true;
 
   useEffect(() => {
     if (!siteKey || !turnstileContainer.current) return;
@@ -94,6 +191,18 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
     };
   }, [siteKey]);
 
+  /*
+   * A package that is not asked the yearly question is always a one-time
+   * commitment. Resetting here means switching from Gold to Title Sponsor
+   * cannot leave "every year" selected behind the hidden control; the server
+   * normalises it as well, so neither side depends on the other getting it
+   * right.
+   */
+  const choosePackage = (id: string) => {
+    setPackageId(id);
+    if (!packageTakesRecurrence(id)) setRecurrence("one_time");
+  };
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -106,17 +215,29 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
       setStatus("Spam protection is not configured, so this inquiry cannot be submitted yet.");
       return;
     }
+    if (!chosen) {
+      setStatus("Choose a sponsorship package before submitting.");
+      return;
+    }
     if (!turnstileToken) {
       setStatus("Complete the spam protection check before submitting.");
       return;
     }
 
+    // No amount is sent. The server reads the package id and sets the figure
+    // from the shared package list, so the browser cannot name its own price.
     const input = {
       contactName: String(formData.get("contactName") ?? ""),
       organization: String(formData.get("organization") ?? ""),
       contactEmail: String(formData.get("contactEmail") ?? ""),
       contactPhone: String(formData.get("contactPhone") ?? ""),
       supportMessage: String(formData.get("supportMessage") ?? ""),
+      sponsorshipPackage: chosen.id,
+      recurrence: asksRecurrence ? recurrence : "one_time",
+      needsInvoice,
+      billingOrganization: needsInvoice ? String(formData.get("billingOrganization") ?? "") : "",
+      billingEmail: needsInvoice ? String(formData.get("billingEmail") ?? "") : "",
+      submissionId: submissionId.current,
       turnstileToken,
     };
 
@@ -128,7 +249,13 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
       form.reset();
       setTurnstileToken("");
       if (turnstileWidgetId.current) window.turnstile?.reset(turnstileWidgetId.current);
-      onComplete(response.data.inquiryId);
+      // A new id, so a second enquiry from the same visitor is a real one.
+      submissionId.current = createSponsorSubmissionId();
+      onComplete({
+        inquiryId: response.data.inquiryId,
+        packageSummary: describeSponsorshipChoice(chosen.id, input.recurrence as SponsorshipRecurrence),
+        exclusive: chosen.exclusive,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Your inquiry could not be submitted. Please try again.";
       setStatus(message);
@@ -140,14 +267,52 @@ function SponsorForm({ onComplete }: { onComplete: (inquiryId: string) => void }
   }
 
   return <form className="run-form" onSubmit={handleSubmit}>
-    <div className="run-form-heading"><span className="eyebrow">Partner with the run</span><h2>Become a Sponsor</h2><p>Tell us how you would like to support this event. Your inquiry will be saved for the Foundation team to follow up; submitting it does not confirm sponsorship.</p></div>
+    <div className="run-form-heading"><span className="eyebrow">Partner with the run</span><h2>Become a Sponsor</h2><p>Choose a sponsorship package and tell us a little about your organization. Your enquiry will be saved for the Foundation team to follow up; submitting it does not confirm sponsorship, and no payment is taken here.</p></div>
+
+    <fieldset className="sponsor-packages run-form-packages" aria-labelledby="sponsor-packages-heading">
+      <h2 id="sponsor-packages-heading">{SPONSORSHIP_COPY.heading}</h2>
+      <p className="sp-intro">{SPONSORSHIP_COPY.intro}</p>
+      <div className="sp-grid">
+        {SPONSORSHIP_PACKAGES.map((item) => <SponsorPackageCard
+          key={item.id}
+          item={item}
+          checked={packageId === item.id}
+          onChoose={choosePackage}
+        />)}
+      </div>
+      <p className="sp-note">{SPONSORSHIP_COPY.smallPrint}</p>
+    </fieldset>
+
+    {chosen && <p className="run-sponsor-chosen" role="status" aria-live="polite">
+      You have chosen <strong>{describeSponsorshipChoice(chosen.id, recurrence)}</strong>. Nothing is paid here — the Foundation will be in touch to confirm it and share payment details.
+      {chosen.exclusive && <span className="run-sponsor-exclusive">Only one organization can be Title Sponsor, so this package is subject to confirmation.</span>}
+    </p>}
+
+    {asksRecurrence && <fieldset className="run-sponsor-fieldset">
+      <legend>How often would you like to give? *</legend>
+      <div className="run-sponsor-choices">
+        <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="one_time" checked={recurrence === "one_time"} onChange={() => setRecurrence("one_time")} />This year only</label>
+        <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="every_year" checked={recurrence === "every_year"} onChange={() => setRecurrence("every_year")} />Every year</label>
+      </div>
+    </fieldset>}
+
     <div className="run-form-grid">
       <SponsorField id="sponsor-contact" name="contactName" label="Contact name" autoComplete="name" />
       <SponsorField id="sponsor-organization" name="organization" label="Organization (optional)" required={false} autoComplete="organization" />
       <SponsorField id="sponsor-email" name="contactEmail" label="Email" type="email" autoComplete="email" />
       <SponsorField id="sponsor-phone" name="contactPhone" label="Phone" type="tel" autoComplete="tel" />
-      <div className={`${fieldClass} run-field-wide`}><label htmlFor="sponsor-message">How would you like to support the event? *</label><textarea id="sponsor-message" name="supportMessage" rows={5} minLength={10} maxLength={2000} required /></div>
+      <div className={`${fieldClass} run-field-wide`}>
+        <label htmlFor="sponsor-message">{chosen?.id === "in_kind" ? "What would you like to give? *" : "How would you like to support the event? *"}</label>
+        <textarea id="sponsor-message" name="supportMessage" rows={5} minLength={10} maxLength={2000} required />
+      </div>
     </div>
+
+    <label className="run-consent"><input type="checkbox" name="needsInvoice" checked={needsInvoice} onChange={(event) => setNeedsInvoice(event.target.checked)} />I need an invoice</label>
+    {needsInvoice && <div className="run-form-grid">
+      <SponsorField id="sponsor-billing-organization" name="billingOrganization" label="Billing organisation name" autoComplete="organization" />
+      <SponsorField id="sponsor-billing-email" name="billingEmail" label="Billing email" type="email" autoComplete="email" />
+    </div>}
+
     {siteKey && <div ref={turnstileContainer} />}
     {turnstileError && <p className="run-form-status" role="alert">{turnstileError}</p>}
     {!configured && <p className="run-form-status" role="status">Sponsor inquiry submission is not configured in this environment.</p>}
@@ -233,7 +398,7 @@ export function EventPage({
   const [selectedCategory, setSelectedCategory] = useState<Category>("21KM Half Marathon");
   const [selectedTier, setSelectedTier] = useState<PaidRegistrationTier>("Regular");
   const [registrationConfirmation, setRegistrationConfirmation] = useState<RegistrationConfirmation | null>(null);
-  const [sponsorConfirmationId, setSponsorConfirmationId] = useState<string | null>(null);
+  const [sponsorConfirmation, setSponsorConfirmation] = useState<SponsorConfirmation | null>(null);
   const [groupConfirmation, setGroupConfirmation] = useState<GroupConfirmation | null>(null);
   const [confirmationPaymentError, setConfirmationPaymentError] = useState("");
   /*
@@ -348,7 +513,7 @@ export function EventPage({
 
   const closeDialog = () => {
     setActiveDialog(null);
-    setSponsorConfirmationId(null);
+    setSponsorConfirmation(null);
     setPendingPayPalConfirmation(null);
     setUnpaidNotice(null);
   };
@@ -400,7 +565,7 @@ export function EventPage({
   };
 
   const openSponsorDialog = () => {
-    setSponsorConfirmationId(null);
+    setSponsorConfirmation(null);
     setActiveDialog("sponsor");
   };
 
@@ -505,10 +670,10 @@ export function EventPage({
     </section>    <section className="run-info-band"><div className="layout run-info-grid"><div><span className="eyebrow">Event information</span><h2>Details to follow</h2><p>We’ll share more information when it is confirmed.</p></div><dl><div><dt>Route</dt><dd>To be announced</dd></div><div><dt>Registration deadline</dt><dd>To be announced</dd></div><div><dt>Participant capacity</dt><dd>To be announced</dd></div><div><dt>Event-day guidance</dt><dd>To be announced</dd></div></dl></div></section>
     <section className="run-poster-section"><div className="layout run-poster-grid"><div className="run-poster-info"><span className="eyebrow">Save the date</span><h2>Invite someone to run with you</h2><p>The poster provides an event overview. Use the current registration type details on this page when registering.</p><dl className="run-poster-details"><div><dt>Date</dt><dd>Saturday, January 9, 2027</dd></div><div><dt>Time &amp; venue</dt><dd>7:00 AM · Mugumo Center</dd></div><div><dt>Distances</dt><dd>Children&apos;s Fun Run · 5KM Run/Walk · 10KM Run · 21KM Half Marathon</dd></div><div><dt>Registration types</dt><dd>{PAID_RACE_TIERS.map((tier) => `${tier} ${formatKes(tierKes(tier))} / ${formatUsd(tierUsd(tier) ?? 0)}`).join(" · ")} · Beneficiary school students free</dd></div></dl><p className="run-poster-cause">Every step supports children’s education through the Thomas D.K. Wahome Scholarship Program.</p></div><div className="run-poster-preview"><img src={posterImage} alt="Miles for Minds Run 2027 event poster." /></div></div></section>
     {activeDialog && <div className="run-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) requestCloseDialog(); }}>
-      <div className="run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
-        <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmationId ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={requestCloseDialog} aria-label="Close dialog"><X size={20} /></button></header>
+      <div className={`run-dialog${activeDialog === "sponsor" ? " run-dialog-sponsor" : ""}`} role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
+        <header className="run-dialog-header support-modal-header"><h2 id="run-dialog-title">{activeDialog === "registration" ? "Participant Registration" : sponsorConfirmation ? "Sponsor inquiry received" : "Become a Sponsor"}</h2><button type="button" className="run-dialog-close support-modal-close" onClick={requestCloseDialog} aria-label="Close dialog"><X size={20} /></button></header>
         <div className={`run-dialog-content${activeDialog === "registration" ? " registration-dialog-content" : ""}`}>
-          {activeDialog === "registration" ? (unpaidNotice ? <div className="run-registration-confirmation run-dialog-confirmation" role="status" aria-live="polite"><RegistrationOutcome confirmation={unpaidNotice} onDone={() => handleRegistrationSuccess(unpaidNotice)} /></div> : <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} onGroupRegistered={handleGroupRegistrationSuccess} onPaymentStepChange={setPendingPayPalConfirmation} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></>) : sponsorConfirmationId ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p>The Wahome Foundation team will review your inquiry and follow up with you.</p><p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmationId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmationId(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmationId} />}
+          {activeDialog === "registration" ? (unpaidNotice ? <div className="run-registration-confirmation run-dialog-confirmation" role="status" aria-live="polite"><RegistrationOutcome confirmation={unpaidNotice} onDone={() => handleRegistrationSuccess(unpaidNotice)} /></div> : <><RegistrationForm initialCategory={selectedCategory} initialTier={selectedTier} onRegistered={handleRegistrationSuccess} onGroupRegistered={handleGroupRegistrationSuccess} onPaymentStepChange={setPendingPayPalConfirmation} /><aside className="run-payment-note"><span className="eyebrow">Registration types</span><h2>Choose your registration type</h2><p>Regular: {tierPriceLine("Regular")} — entry ticket.</p><p>VIP: {tierPriceLine("VIP")} — entry ticket, participation medal, and VIP tent access.</p><p>VVIP: {tierPriceLine("VVIP")} — entry ticket, participation medal, T-shirt, and sponsor lounge access.</p><p>Pay the shilling price by M-Pesa Paybill, or the dollar price by PayPal or card. You pay one or the other, never both.</p><p>Students from beneficiary schools register free through a school representative. M-Pesa registrations stay pending until an administrator confirms payment; a PayPal payment confirms the entry straight away; student entries stay pending until eligibility is confirmed.</p></aside></>) : sponsorConfirmation ? <div className="run-sponsor-confirmation" role="status" aria-live="polite"><CheckCircle2 size={42} aria-hidden="true" /><span className="eyebrow">Thank you for reaching out</span><h2>Your sponsor request has been received.</h2><p className="run-sponsor-package">You chose <strong>{sponsorConfirmation.packageSummary}</strong>.</p><p>No payment has been taken. The Wahome Foundation team will be in touch to confirm this package with you and share the payment details.</p>{sponsorConfirmation.exclusive && <p>Title Sponsor is exclusive to one organization, so it stays subject to confirmation until the Foundation writes to you.</p>}<p className="run-sponsor-reference">Inquiry reference: <strong>{sponsorConfirmation.inquiryId}</strong></p><button type="button" className="button button-green" onClick={() => { setActiveDialog(null); setSponsorConfirmation(null); }}>Done</button></div> : <SponsorForm onComplete={setSponsorConfirmation} />}
         </div>
       </div>
     </div>}
