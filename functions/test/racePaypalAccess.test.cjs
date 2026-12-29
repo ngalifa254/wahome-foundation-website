@@ -18,6 +18,10 @@ const {describe, it} = require("node:test");
  * captureRacePayPalOrder have to be reachable by anyone. Their safety comes
  * from the server setting the amount from the stored tier and from the checks
  * in isMatchingRaceCapture, not from knowing who is calling.
+ *
+ * The guard these two staff-only callables use is now a named permission
+ * rather than requirePaymentAdmin. What is pinned is unchanged: that each one
+ * still refuses a caller who does not hold it.
  */
 
 const source = fs.readFileSync(
@@ -40,20 +44,33 @@ function callableSource(name) {
 const STAFF_ONLY = ["getRacePaymentStatus", "switchRaceRegistrationToMpesa"];
 
 const AUTH_GUARDS = [
+  "requirePermission",
+  "requireAccess",
   "requirePaymentAdmin",
   "requireRegistrationStaff",
   "unauthenticated",
   "admins/",
 ];
 
+/** The permission each staff-only callable must still demand. */
+const STAFF_ONLY_PERMISSIONS = {
+  getRacePaymentStatus: "payments.status.view",
+  switchRaceRegistrationToMpesa: "payments.rail.switch",
+};
+
 describe("race PayPal callable access", () => {
   it("lets only payment admins read a status or release an order", () => {
     for (const name of STAFF_ONLY) {
+      const permission = STAFF_ONLY_PERMISSIONS[name];
       assert.match(
         callableSource(name),
-        /requirePaymentAdmin\(request\.auth\?\.uid\)/,
-        `${name} must stay staff-only. A registration id alone should not ` +
-        "reveal whether that registration was paid, nor release its order.",
+        new RegExp(
+          "requirePermission\\(request\\.auth\\?\\.uid, " +
+          `"${permission.replace(/\./g, "\\.")}"`,
+        ),
+        `${name} must stay staff-only, behind ${permission}. A registration ` +
+        "id alone should not reveal whether that registration was paid, nor " +
+        "release its order.",
       );
     }
   });

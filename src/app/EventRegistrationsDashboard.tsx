@@ -107,7 +107,15 @@ interface ListRegistrationsResponse {
 interface AdminUserManagementAccessResponse {
   canManageUsers: boolean;
   canCreateSuperadmin: boolean;
-  role?: "staff" | "superadmin";
+  role?: "staff" | "superadmin" | null;
+  roles?: string[];
+  /*
+   * What the server says this account may do. Older deployments of the
+   * callable do not send it, so an absent list is read as "unknown" and the
+   * dashboard falls back to offering the action and letting the server refuse
+   * it - which is how it behaved before permissions were named.
+   */
+  permissions?: string[];
 }
 
 interface AdminTeamMember {
@@ -328,6 +336,10 @@ type DashboardView = "registrations" | "donations" | "sponsors" | "inquiries" | 
 
 // One class for every rail item, link or button, so the 64px icon rail and the
 // 240px labelled sidebar are the same control at two widths.
+/** Shown when an account without payments.paypal.reconcile tries a recovery. */
+const PAYPAL_RECONCILE_DENIED =
+  "You do not have permission to verify PayPal payments.";
+
 const SIDEBAR_ITEM_CLASS =
   "relative flex h-11 w-full items-center justify-center gap-3 rounded-md text-[15px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:justify-start lg:px-3";
 
@@ -440,6 +452,25 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   const [canManageUsers, setCanManageUsers] = useState(false);
   const [canCreateSuperadmin, setCanCreateSuperadmin] = useState(false);
   const [isCheckingUserAccess, setIsCheckingUserAccess] = useState(true);
+  /*
+   * The permissions the server resolved for this account, or null until the
+   * answer arrives (and on an older deployment that does not send them).
+   * The server checks every call anyway; this only decides what the dashboard
+   * is willing to put on screen and to fire off by itself.
+   */
+  const [permissions, setPermissions] = useState<ReadonlySet<string> | null>(null);
+  /*
+   * Whether the dashboard should offer an action at all.
+   *
+   * Unknown - the answer has not arrived yet, or the deployment does not send
+   * it - means yes, because that is what the dashboard did before and because
+   * the server refuses anything this is wrong about. It decides what is shown,
+   * never what is allowed.
+   */
+  const may = useCallback(
+    (permission: string) => permissions === null || permissions.has(permission),
+    [permissions],
+  );
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const addUserToggleRef = useRef<HTMLButtonElement>(null);
   const [newAdminName, setNewAdminName] = useState("");
@@ -798,6 +829,10 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
    */
   const reconcileGroupPayPal = async (group: RaceGroup) => {
     if (!functions || !group.paypalOrderId) return;
+    if (!may("payments.paypal.reconcile")) {
+      setGroupActionError(PAYPAL_RECONCILE_DENIED);
+      return;
+    }
     setReconcilingPayment(`group:${group.id}`);
     setGroupActionError("");
     try {
@@ -814,11 +849,27 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     }
   };
 
+  /*
+   * The PayPal recovery path. captureRacePayPalOrder is deliberately
+   * unauthenticated - a participant paying their own entry fee is never signed
+   * in - so nothing on the server stops a dashboard user from calling it.
+   * docs/rbac-audit.md section 6 called that out: this is a staff action
+   * riding on a public callable, and the only place it can be gated is here.
+   *
+   * That makes this check a real one rather than a hint, and the one place in
+   * the dashboard where that is true. It is not a substitute for a server
+   * check; it is what exists until the recovery path gets an admin-only
+   * callable of its own.
+   */
   const reconcilePayPalPayment = async (
     id: string,
     orderId: string,
   ) => {
     if (!functions) return;
+    if (!may("payments.paypal.reconcile")) {
+      setPaymentRecoveryError(PAYPAL_RECONCILE_DENIED);
+      return;
+    }
     const recoveryKey = `registration:${id}`;
     setReconcilingPayment(recoveryKey);
     setPaymentRecoveryError("");
@@ -841,6 +892,10 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     automatic = false,
   ) => {
     if (!functions) return;
+    if (!may("payments.paypal.reconcile")) {
+      setPaymentRecoveryError(PAYPAL_RECONCILE_DENIED);
+      return;
+    }
     const captureKey = `registration:${id}`;
     const captureId = automatic ? "" : paypalCaptureIds[captureKey]?.trim() ?? "";
     if (!automatic && !/^[A-Z0-9]{10,24}$/i.test(captureId)) {
@@ -871,12 +926,6 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
     void loadSponsors();
     void loadSponsorInquiries();
     void loadDonations();
-    if (functions) {
-      const configurePayPal = httpsCallable(functions, "ensurePayPalWebhook");
-      void configurePayPal().catch((cause) => {
-        console.error("Automatic PayPal verification could not be configured", cause instanceof Error ? cause.message : "unknown error");
-      });
-    }
   }, [loadDonations, loadRegistrations, loadSponsors, loadSponsorInquiries]);
 
   useEffect(() => {
@@ -891,18 +940,56 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
       setCanManageUsers(data.canManageUsers === true);
       setCanCreateSuperadmin(data.canCreateSuperadmin === true);
       setAccountRole(data.role === "superadmin" || data.role === "staff" ? data.role : null);
+      setPermissions(Array.isArray(data.permissions) ? new Set(data.permissions) : null);
       setIsCheckingUserAccess(false);
-    }).catch(() => {
+    }).catch((cause) => {
       if (!isCurrent) return;
       setCanManageUsers(false);
       setCanCreateSuperadmin(false);
       setAccountRole(null);
+      /*
+       * Two different failures, two different answers.
+       *
+       * permission-denied is the server speaking: this account may not read
+       * its own access, so it is given none and the dashboard offers nothing.
+       * Anything else - offline, a cold start, a timeout - is not an answer at
+       * all, and treating it as "no permissions" would tell a working
+       * administrator they had lost access. Unknown falls back to what the
+       * dashboard did before permissions existed: offer the action and let
+       * the server refuse it.
+       */
+      const code = (cause as {code?: string} | null)?.code ?? "";
+      setPermissions(code === "functions/permission-denied" || code === "permission-denied" ? new Set<string>() : null);
       setIsCheckingUserAccess(false);
     });
     return () => {
       isCurrent = false;
     };
   }, []);
+
+  /*
+   * Registering the PayPal webhook is a write to the live PayPal app, and it
+   * fired on every dashboard mount for every admin regardless of whether they
+   * were allowed to make it - docs/rbac-audit.md section 6 flagged it, because
+   * the day payments.paypal.configure becomes a narrower permission this turns
+   * into a permission-denied on every page load, swallowed by the catch below
+   * and visible only in the console.
+   *
+   * It now waits for the permission set and runs once, only for an account
+   * that holds it. An older deployment that sends no permissions still runs
+   * it, exactly as before.
+   */
+  const hasConfiguredPayPal = useRef(false);
+  useEffect(() => {
+    if (!functions || isCheckingUserAccess || hasConfiguredPayPal.current) return;
+    if (permissions && !permissions.has("payments.paypal.configure")) return;
+    hasConfiguredPayPal.current = true;
+    const configurePayPal = httpsCallable(functions, "ensurePayPalWebhook");
+    void configurePayPal().catch((cause) => {
+      console.error("Automatic PayPal verification could not be configured", cause instanceof Error ? cause.message : "unknown error");
+    });
+  }, [isCheckingUserAccess, permissions]);
+
 
   const loadAdminTeam = useCallback(async () => {
     if (!functions) return;
@@ -1597,7 +1684,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                         <button type="button" disabled={busyGroupId === group.id} onClick={() => openGroupConfirm(group)} className="admin-primary-button disabled:opacity-60">
                           {busyGroupId === group.id ? "Working…" : "Confirm payment"}
                         </button>
-                      ) : group.paymentStatus !== "verified" && !isMpesa ? (
+                      ) : group.paymentStatus !== "verified" && !isMpesa && may("payments.paypal.reconcile") ? (
                         <button type="button" disabled={Boolean(reconcilingPayment) || !group.paypalOrderId} onClick={() => void reconcileGroupPayPal(group)} className="admin-secondary-button disabled:opacity-50" title={group.paypalOrderId ? "Ask PayPal about this order" : "No PayPal order has been started yet"}>
                           {reconcilingPayment === `group:${group.id}` ? "Checking…" : "Verify PayPal"}
                         </button>

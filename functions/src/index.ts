@@ -6,7 +6,9 @@ import {randomBytes, randomInt, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
-import {adminRemovalBlocker, canGrantAdminRole, hasAdminUserManagementAccess, type AdminRole} from "./adminUserAccess.js";
+import {adminRemovalBlocker, canGrantAdminRole} from "./adminUserAccess.js";
+import {requireAccess as requireAccessFor, requirePermission as requirePermissionFor, type AdminAccess, type PermissionMessages} from "./adminPermissions.js";
+import {rolesForLegacyRole, type Permission} from "./permissions.js";
 import {ALLOWED_RACE_CATEGORIES, MPESA_CODE_MESSAGE, normalizeEmailAddress, normalizeMpesaTransactionCode, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
 import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
 import {composeGroupConfirmationEmail, FOUNDATION_CONTACT_EMAIL} from "./raceGroupEmail.js";
@@ -21,7 +23,7 @@ import {capturePayPalOrder, createPayPalOrder, ensurePayPalCaptureWebhook, findP
 import {createRaceOrderForRegistration, expectedRaceCaptureUsd, formatRaceUsdPrice, getRaceTierPricing, isLegacyRaceOrder, isMatchingRaceCapture, paypalOrderHasPayment, verifiedRacePaymentFields, verifyRacePayment} from "./racePricing.js";
 import {getSponsorshipPackage, sponsorshipPledgeFields} from "./sponsorshipPackages.js";
 import {isSupportedWebhookCapture} from "./webhookCapture.js";
-import {aggregateDonationsReport, getNairobiDateRange, isSupportedReportAdminRole, type DonationReportRecord} from "./reports/donations.js";
+import {aggregateDonationsReport, getNairobiDateRange, type DonationReportRecord} from "./reports/donations.js";
 
 const turnstileSecret = defineSecret("TURNSTILE_SECRET_KEY");
 const paypalClientId = defineSecret("PAYPAL_CLIENT_ID");
@@ -43,6 +45,62 @@ setGlobalOptions({maxInstances: 10, region: "africa-south1"});
 const app = getApps()[0] ?? initializeApp();
 const db = getFirestore(app);
 const donationCurrency = "USD";
+
+/*
+ * The admin gate.
+ *
+ * Every admin callable below used to re-read admins/{uid} and ask whether its
+ * role was staff or superadmin - five helpers and six inlined copies of one
+ * question. They now ask a named question instead, resolved against the shared
+ * catalogue in permissions.ts.
+ *
+ * Nothing about who may do what changed: staff-legacy holds everything a staff
+ * account already held, so each call site allows and refuses exactly the
+ * accounts it did before, with the wording it used before. Where several
+ * actions shared one message - and some shared a misleading one - the message
+ * is kept as it was and pulled into a constant rather than improved, because
+ * phase 1 changes no behaviour and that includes what staff read.
+ */
+
+/** What requirePaymentAdmin said, for all four of its call sites. */
+const PAYMENT_ADMIN_MESSAGES: PermissionMessages = {
+  signedOut: "Sign in with an administrator account.",
+  denied: "Only an administrator can configure PayPal verification.",
+};
+
+/** What requireEventSponsorAdmin said, for all six of its call sites. */
+const SPONSOR_ADMIN_MESSAGES: PermissionMessages = {
+  signedOut: "Sign in with an administrator account to manage sponsors.",
+  denied: "Check that this signed-in account has a staff or superadmin record.",
+};
+
+/** What requireRegistrationStaff said when it refused a signed-in account. */
+const REGISTRATION_STAFF_DENIED = "Only event staff can change race registrations.";
+
+/** What requireDonationStaff said when it refused a signed-in account. */
+const DONATION_STAFF_DENIED = "Only event staff can change donations.";
+
+/**
+ * Demands a permission of the signed-in account.
+ * @param {string | undefined} uid Firebase Auth UID, if signed in.
+ * @param {Permission} permission The permission to demand.
+ * @param {PermissionMessages} [messages] This action's refusal wording.
+ * @return {Promise<string>} The caller's uid, for stamping who acted.
+ */
+function requirePermission(uid: string | undefined, permission: Permission, messages?: PermissionMessages): Promise<string> {
+  return requirePermissionFor(db, uid, permission, messages);
+}
+
+/**
+ * Demands a permission and hands back the caller's whole resolved access.
+ * @param {string | undefined} uid Firebase Auth UID, if signed in.
+ * @param {Permission} permission The permission to demand.
+ * @param {PermissionMessages} [messages] This action's refusal wording.
+ * @return {Promise<AdminAccess>} The resolved access.
+ */
+function requireAccess(uid: string | undefined, permission: Permission, messages?: PermissionMessages): Promise<AdminAccess> {
+  return requireAccessFor(db, uid, permission, messages);
+}
 
 /**
  * Produces a stable donation document ID from a PayPal capture ID.
@@ -855,14 +913,10 @@ export const reconcileDonationPayPalCapture = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
-  }
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Only an administrator can verify a PayPal capture.");
-  }
+  await requirePermission(request.auth?.uid, "payments.paypal.reconcile", {
+    signedOut: "Sign in with an administrator account.",
+    denied: "Only an administrator can verify a PayPal capture.",
+  });
   const data = request.data as Record<string, unknown> | null;
   const attemptId = typeof data?.attemptId === "string" ? data.attemptId.trim() :
     typeof data?.donationId === "string" ? data.donationId.trim() : "";
@@ -945,7 +999,7 @@ export const reconcileRacePayPalCapture = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  await requirePaymentAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "payments.paypal.reconcile", PAYMENT_ADMIN_MESSAGES);
   const data = request.data as Record<string, unknown> | null;
 
   // A group is reconciled as one unit, against its own discounted total.
@@ -1095,59 +1149,33 @@ export const reconcileRacePayPalCapture = onCall({
   return {paymentStatus: "verified" as const, paymentReceipt: capture.id};
 });
 
-/** Registers the signed PayPal webhook once for the current REST app.
- * @param {string | undefined} uid Firebase Auth UID.
- * @return {Promise<void>} Resolves for an authorized administrator.
- */
-async function requirePaymentAdmin(uid: string | undefined): Promise<void> {
-  if (!uid) throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
-  const adminDoc = await db.doc(`admins/${uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Only an administrator can configure PayPal verification.");
-  }
-}
-
-type AdminManagementContext = {
-  role: AdminRole;
-  canManageUsers: boolean;
-};
-
-/**
- * Loads the signed-in administrator's user-management permissions.
- * @param {string | undefined} uid Firebase Auth UID.
- * @return {Promise<AdminManagementContext>} The role and management permission.
- */
-async function getAdminManagementContext(uid: string | undefined): Promise<AdminManagementContext> {
-  if (!uid) throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
-  const adminDoc = await db.doc(`admins/${uid}`).get();
-  const data = adminDoc.data();
-  const role = data?.role;
-  if (!adminDoc.exists || (role !== "staff" && role !== "superadmin")) {
-    throw new HttpsError("permission-denied", "This account is not an authorized administrator.");
-  }
-  return {
-    role,
-    canManageUsers: hasAdminUserManagementAccess(data ?? {}),
-  };
-}
-
 /** Returns user-management permissions for the signed-in administrator. */
 export const getAdminUserManagementAccess = onCall({invoker: "public"}, async (request) => {
-  const context = await getAdminManagementContext(request.auth?.uid);
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
   return {
-    canManageUsers: context.canManageUsers,
-    canCreateSuperadmin: context.role === "superadmin",
+    canManageUsers: access.permissions.has("admins.view"),
+    canCreateSuperadmin: access.permissions.has("admins.create.superadmin"),
   };
 });
 
-/** Publicly invokable transport; authorization remains enforced by the callable handler. */
+/*
+ * Publicly invokable transport; authorization remains enforced by the callable
+ * handler.
+ *
+ * permissions is the dashboard's copy of what this account may do. It decides
+ * which controls render and which are safe to call: the PayPal recovery
+ * actions and the webhook setup both read it, closing two of the gotchas in
+ * docs/rbac-audit.md section 6. The server checks every call regardless, so
+ * the list is a hint and never the gate.
+ */
 export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async (request) => {
-  const context = await getAdminManagementContext(request.auth?.uid);
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
   return {
-    canManageUsers: context.canManageUsers,
-    canCreateSuperadmin: context.role === "superadmin",
-    role: context.role,
+    canManageUsers: access.permissions.has("admins.view"),
+    canCreateSuperadmin: access.permissions.has("admins.create.superadmin"),
+    role: access.role,
+    roles: access.roles,
+    permissions: [...access.permissions],
   };
 });
 
@@ -1180,8 +1208,8 @@ async function getAdminAuthDetails(uids: string[]): Promise<Map<string, AdminAut
 
 /** Lists administrator accounts for users who can manage the team. */
 export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
-  const context = await getAdminManagementContext(request.auth?.uid);
-  if (!context.canManageUsers) {
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
+  if (!access.permissions.has("admins.view")) {
     throw new HttpsError("permission-denied", "You do not have permission to view the team.");
   }
   const snapshot = await db.collection("admins").limit(200).get();
@@ -1194,8 +1222,8 @@ export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
 
 /** Creates an admin account and its corresponding Firestore role record. */
 export const createAdminUser = onCall({invoker: "public"}, async (request) => {
-  const context = await getAdminManagementContext(request.auth?.uid);
-  if (!context.canManageUsers) {
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
+  if (!access.permissions.has("admins.create")) {
     throw new HttpsError("permission-denied", "You do not have permission to add administrators.");
   }
 
@@ -1207,7 +1235,7 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
   if (requestedRole !== "staff" && requestedRole !== "superadmin") {
     throw new HttpsError("invalid-argument", "Choose a valid administrator role.");
   }
-  if (!canGrantAdminRole(context.role, requestedRole)) {
+  if (!canGrantAdminRole(access.role, requestedRole, access.permissions.has("admins.create.superadmin"))) {
     throw new HttpsError("permission-denied", "Only a superadmin can grant the superadmin role.");
   }
 
@@ -1223,7 +1251,14 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
     await db.collection("admins").doc(createdUser.uid).create({
       email,
       displayName,
+      /*
+       * Both fields, deliberately. role is what every older reader still
+       * consults and what the compatibility path in resolvePermissions falls
+       * back to; roles is what it prefers. scripts/migrate-admin-roles.cjs
+       * writes the same pair onto the accounts that predate this.
+       */
       role: requestedRole,
+      roles: rolesForLegacyRole(requestedRole),
       createdBy: request.auth!.uid,
       createdAt: FieldValue.serverTimestamp(),
     });
@@ -1257,7 +1292,7 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
  * Access ends at once because every admin function checks the role record.
  */
 export const removeAdminUser = onCall({invoker: "public"}, async (request) => {
-  const context = await getAdminManagementContext(request.auth?.uid);
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
   const callerUid = request.auth!.uid;
   const data = request.data as Record<string, unknown> | null;
   const targetUid = typeof data?.uid === "string" ? data.uid.trim() : "";
@@ -1275,11 +1310,12 @@ export const removeAdminUser = onCall({invoker: "public"}, async (request) => {
     );
     const blocker = adminRemovalBlocker({
       callerUid,
-      callerRole: context.role,
-      callerCanManageUsers: context.canManageUsers,
+      callerRole: access.role,
+      callerCanManageUsers: access.permissions.has("admins.remove"),
       targetUid,
       targetRole,
       superadminCount: superadmins.size,
+      callerCanRemoveSuperadmin: access.permissions.has("admins.remove.superadmin"),
     });
     if (blocker) throw new HttpsError("permission-denied", blocker);
     transaction.delete(targetRef);
@@ -1309,7 +1345,7 @@ export const ensurePayPalWebhook = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  await requirePaymentAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "payments.paypal.configure", PAYMENT_ADMIN_MESSAGES);
   const webhookUrl = `https://africa-south1-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/paypalWebhook`;
   const webhookRef = db.doc("system/paypalWebhook");
   const existing = await webhookRef.get();
@@ -2009,7 +2045,7 @@ export const captureRacePayPalOrder = onCall({
  * registration id read whether that registration was paid and its receipt.
  */
 export const getRacePaymentStatus = onCall(async (request) => {
-  await requirePaymentAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "payments.status.view", PAYMENT_ADMIN_MESSAGES);
   const data = request.data as Record<string, unknown> | null;
   /*
    * Status only, for a group as for an individual. No participant list, no
@@ -2059,7 +2095,7 @@ export const switchRaceRegistrationToMpesa = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  await requirePaymentAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "payments.rail.switch", PAYMENT_ADMIN_MESSAGES);
   const adminUid = request.auth?.uid ?? "";
   const data = request.data as Record<string, unknown> | null;
 
@@ -2183,12 +2219,10 @@ export const switchRaceRegistrationToMpesa = onCall({
 });
 
 export const confirmRaceRegistration = onCall(async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in with an administrator account to confirm race registrations.");
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Only event staff can confirm race registrations.");
-  }
+  const uid = await requirePermission(request.auth?.uid, "payments.confirm", {
+    signedOut: "Sign in with an administrator account to confirm race registrations.",
+    denied: "Only event staff can confirm race registrations.",
+  });
   const data = request.data as Record<string, unknown> | null;
   const registrationId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
   if (!registrationId) throw new HttpsError("invalid-argument", "The race registration reference is invalid.");
@@ -2233,7 +2267,7 @@ export const confirmRaceRegistration = onCall(async (request) => {
     amount: schoolSponsored ? 0 : (confirmedPricing?.kes ?? registration.feeKes ?? 0),
     paidAt: schoolSponsored ? null : FieldValue.serverTimestamp(),
     adminConfirmedAt: FieldValue.serverTimestamp(),
-    adminConfirmedBy: request.auth.uid,
+    adminConfirmedBy: uid,
   });
   return {paymentStatus: "verified" as const};
 });
@@ -2251,7 +2285,10 @@ export const confirmRaceRegistration = onCall(async (request) => {
  * neither the head count nor the money.
  */
 export const confirmRaceGroup = onCall(async (request) => {
-  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to confirm group registrations.");
+  const uid = await requirePermission(request.auth?.uid, "payments.confirm", {
+    signedOut: "Sign in with an administrator account to confirm group registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const data = request.data as Record<string, unknown> | null;
   const groupId = readGroupId(data);
   const {groupRef, group} = await loadRaceGroup(groupId);
@@ -2357,7 +2394,10 @@ export const confirmRaceGroup = onCall(async (request) => {
  * refuses to save if the group has moved on in the meantime.
  */
 export const previewRaceGroupWithdrawal = onCall(async (request) => {
-  await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  await requirePermission(request.auth?.uid, "registrations.groups.edit", {
+    signedOut: "Sign in with an administrator account to change group registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const data = request.data as Record<string, unknown> | null;
   const groupId = readGroupId(data);
   const memberId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
@@ -2405,7 +2445,10 @@ export const withdrawRaceGroupMember = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  const uid = await requirePermission(request.auth?.uid, "registrations.groups.edit", {
+    signedOut: "Sign in with an administrator account to change group registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const data = request.data as Record<string, unknown> | null;
   const groupId = readGroupId(data);
   const memberId = typeof data?.registrationId === "string" ? data.registrationId.trim() : "";
@@ -2577,7 +2620,10 @@ export const cancelRaceGroup = onCall({
   secrets: [paypalClientId, paypalClientSecret],
   timeoutSeconds: 30,
 }, async (request) => {
-  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change group registrations.");
+  const uid = await requirePermission(request.auth?.uid, "registrations.groups.cancel", {
+    signedOut: "Sign in with an administrator account to change group registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const groupId = readGroupId(request.data);
   const {groupRef, group} = await loadRaceGroup(groupId);
   if (group.registrationStatus === "cancelled") {
@@ -2637,22 +2683,6 @@ export const cancelRaceGroup = onCall({
 });
 
 /**
- * Confirms the caller is event staff for a race registration change.
- * @param {object} request The callable request.
- * @param {string} message The message for unauthenticated callers.
- * @return {Promise<string>} The caller uid.
- */
-async function requireRegistrationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
-  if (!request.auth) throw new HttpsError("unauthenticated", message);
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Only event staff can change race registrations.");
-  }
-  return request.auth.uid;
-}
-
-/**
  * Loads the race registration named in a callable request.
  * @param {object} request The callable request with registrationId.
  * @return {Promise<object>} The registration reference and data.
@@ -2671,7 +2701,10 @@ async function loadRaceRegistration(request: {data: unknown}) {
 // Reverses an admin or school confirmation so the entry can be verified again.
 // PayPal payments are excluded: their records must stay tied to the capture.
 export const unconfirmRaceRegistration = onCall(async (request) => {
-  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change race registrations.");
+  const uid = await requirePermission(request.auth?.uid, "payments.unconfirm", {
+    signedOut: "Sign in with an administrator account to change race registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const {registrationRef, registration} = await loadRaceRegistration(request);
   if (registration.paymentStatus !== "verified") {
     throw new HttpsError("failed-precondition", "Only confirmed registrations can be marked unpaid.");
@@ -2693,7 +2726,10 @@ export const unconfirmRaceRegistration = onCall(async (request) => {
 
 // Cancels an entry but keeps its record and any payment history. It does not refund anything.
 export const cancelRaceRegistration = onCall(async (request) => {
-  const uid = await requireRegistrationStaff(request, "Sign in with an administrator account to change race registrations.");
+  const uid = await requirePermission(request.auth?.uid, "registrations.cancel", {
+    signedOut: "Sign in with an administrator account to change race registrations.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const {registrationRef, registration} = await loadRaceRegistration(request);
   if (registration.registrationStatus === "cancelled") return {registrationStatus: "cancelled" as const};
   /*
@@ -2711,22 +2747,6 @@ export const cancelRaceRegistration = onCall(async (request) => {
   });
   return {registrationStatus: "cancelled" as const};
 });
-
-/**
- * Confirms the caller is event staff for a donation change.
- * @param {object} request The callable request.
- * @param {string} message The message for unauthenticated callers.
- * @return {Promise<string>} The caller uid.
- */
-async function requireDonationStaff(request: {auth?: {uid: string}}, message: string): Promise<string> {
-  if (!request.auth) throw new HttpsError("unauthenticated", message);
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Only event staff can change donations.");
-  }
-  return request.auth.uid;
-}
 
 // Only donations that were not taken through PayPal (for example M-Pesa) can be confirmed or unmarked here.
 // PayPal donations keep their capture record and must be handled with the PayPal reconciliation tools.
@@ -2750,7 +2770,10 @@ async function loadManualDonation(request: {data: unknown}) {
 }
 
 export const confirmGeneralDonation = onCall(async (request) => {
-  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const uid = await requirePermission(request.auth?.uid, "donations.confirm", {
+    signedOut: "Sign in with an administrator account to change donations.",
+    denied: DONATION_STAFF_DENIED,
+  });
   const {donationRef, donation} = await loadManualDonation(request);
   if (donation.paymentStatus === "verified") return {paymentStatus: "verified" as const};
   await donationRef.update({
@@ -2764,7 +2787,10 @@ export const confirmGeneralDonation = onCall(async (request) => {
 });
 
 export const unconfirmGeneralDonation = onCall(async (request) => {
-  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const uid = await requirePermission(request.auth?.uid, "donations.unconfirm", {
+    signedOut: "Sign in with an administrator account to change donations.",
+    denied: DONATION_STAFF_DENIED,
+  });
   const {donationRef, donation} = await loadManualDonation(request);
   if (donation.paymentStatus !== "verified") {
     throw new HttpsError("failed-precondition", "Only confirmed donations can be marked unpaid.");
@@ -2798,7 +2824,10 @@ export const unconfirmGeneralDonation = onCall(async (request) => {
  * nothing about the payment changes, only whether the row is listed.
  */
 export const hideGeneralDonation = onCall(async (request) => {
-  const uid = await requireDonationStaff(request, "Sign in with an administrator account to change donations.");
+  const uid = await requirePermission(request.auth?.uid, "donations.hide", {
+    signedOut: "Sign in with an administrator account to change donations.",
+    denied: DONATION_STAFF_DENIED,
+  });
   const donationId = typeof (request.data as Record<string, unknown> | undefined)?.donationId === "string" ?
     ((request.data as Record<string, unknown>).donationId as string).trim() : "";
   if (!donationId) throw new HttpsError("invalid-argument", "Choose a valid donation.");
@@ -2817,18 +2846,10 @@ export const hideGeneralDonation = onCall(async (request) => {
 });
 
 export const listEventRegistrations = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account to view registrations.");
-  }
-
-  const uid = request.auth.uid;
-  const adminDoc = await db.doc(`admins/${uid}`).get();
-  const role = adminDoc.data()?.role;
-
-  // Require an admin record with an explicitly supported role.
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
-  }
+  await requirePermission(request.auth?.uid, "registrations.view", {
+    signedOut: "Sign in with an administrator account to view registrations.",
+    denied: "Check that this signed-in account has a staff or superadmin record.",
+  });
 
   /*
    * Only show registrations for the current event.
@@ -2941,7 +2962,10 @@ export const listEventRegistrations = onCall(async (request) => {
  * staff need them to chase a payment; nothing public ever returns these.
  */
 export const listRaceGroups = onCall(async (request) => {
-  await requireRegistrationStaff(request, "Sign in with an administrator account to view groups.");
+  await requirePermission(request.auth?.uid, "registrations.groups.view", {
+    signedOut: "Sign in with an administrator account to view groups.",
+    denied: REGISTRATION_STAFF_DENIED,
+  });
   const snapshot = await db.collection("raceGroups").where("eventSlug", "==", eventSlug).get();
   const groups = snapshot.docs.map((document) => {
     const data = document.data();
@@ -2978,18 +3002,20 @@ export const listRaceGroups = onCall(async (request) => {
 });
 
 export const listGeneralDonations = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account to view donations.");
-  }
+  const access = await requireAccess(request.auth?.uid, "donations.view", {
+    signedOut: "Sign in with an administrator account to view donations.",
+    denied: "Check that this signed-in account has a staff or superadmin record.",
+  });
 
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
-  }
-
+  /*
+   * The test-record toggle is a permission of its own. Both of today's roles
+   * hold it, so nothing anyone sees changes; it is checked here rather than
+   * left to the checkbox so that a future role without it gets the live rows
+   * and no error, which is what a hidden toggle should do.
+   */
   const includeTestRecords = typeof request.data === "object" && request.data !== null && !Array.isArray(request.data) &&
-    (request.data as Record<string, unknown>).includeTestRecords === true;
+    (request.data as Record<string, unknown>).includeTestRecords === true &&
+    access.permissions.has("donations.test.view");
   const snapshot = await db.collection("donations")
     .orderBy("createdAt", "desc")
     .limit(1000)
@@ -3025,14 +3051,10 @@ export const listGeneralDonations = onCall(async (request) => {
 
 // Retained for older admin clients; the current dashboard only displays confirmed donations.
 export const listDonationAttempts = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account to view checkout attempts.");
-  }
-  const adminDoc = await db.doc(`admins/${request.auth.uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
-  }
+  await requirePermission(request.auth?.uid, "donations.attempts.view", {
+    signedOut: "Sign in with an administrator account to view checkout attempts.",
+    denied: "Check that this signed-in account has a staff or superadmin record.",
+  });
 
   const [attemptSnapshot, legacyDonationSnapshot] = await Promise.all([
     db.collection("donationAttempts").orderBy("createdAt", "desc").limit(500).get(),
@@ -3067,75 +3089,17 @@ export const listDonationAttempts = onCall(async (request) => {
   return {attempts};
 });
 
-const defaultEventSponsors = [
-  {
-    id: "SP-01",
-    companyName: "Autism Allies Kenya",
-    contactPerson: "Dr. Sarah Kimani",
-    email: "sarah@autismallies.co.ke",
-    amount: 100000,
-    status: "Confirmed",
-    logoSubmitted: true,
-  },
-  {
-    id: "SP-02",
-    companyName: "Coffee Bench Nanyuki",
-    contactPerson: "Peter Njuguna",
-    email: "info@coffeebench.co.ke",
-    amount: 50000,
-    status: "Confirmed",
-    logoSubmitted: true,
-  },
-  {
-    id: "SP-03",
-    companyName: "Laikipia Heights Resort",
-    contactPerson: "Grace Wamae",
-    email: "management@laikipiaheights.com",
-    amount: 25000,
-    status: "Pledged",
-    logoSubmitted: false,
-  },
-];
-
-/** Checks whether the caller may manage event sponsor records.
- * @param {string | undefined} uid Firebase Auth UID for the caller.
- * @return {Promise<void>} Resolves only for an authorized staff member.
+/*
+ * A read that only reads.
+ *
+ * The starter-sponsor seeding that used to run here has moved to
+ * eventSponsorSeed.ts, run by scripts/seed-event-sponsors.cjs. Listing the
+ * sponsors no longer writes anything, so sponsors.view can be given out on its
+ * own without handing over a write as well.
  */
-async function requireEventSponsorAdmin(uid: string | undefined): Promise<string> {
-  if (!uid) {
-    throw new HttpsError("unauthenticated", "Sign in with an administrator account to manage sponsors.");
-  }
-  const adminDoc = await db.doc(`admins/${uid}`).get();
-  const role = adminDoc.data()?.role;
-  if (!adminDoc.exists || (role !== "superadmin" && role !== "staff")) {
-    throw new HttpsError("permission-denied", "Check that this signed-in account has a staff or superadmin record.");
-  }
-  // Returned so a caller can record who made a change, as requireDonationStaff
-  // already does. Existing callers ignore it.
-  return uid;
-}
-
 export const listEventSponsors = onCall(async (request) => {
-  await requireEventSponsorAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "sponsors.view", SPONSOR_ADMIN_MESSAGES);
   const sponsorsRef = db.collection("eventSponsors");
-  const sponsorSetupRef = db.doc("dashboardSettings/eventSponsors");
-  await db.runTransaction(async (transaction) => {
-    const setup = await transaction.get(sponsorSetupRef);
-    if (setup.exists) return;
-    const currentSponsors = await transaction.get(sponsorsRef.limit(1));
-    transaction.set(sponsorSetupRef, {initializedAt: FieldValue.serverTimestamp()});
-    // Migrate the dashboard's existing starter entries only once.
-    if (currentSponsors.empty) {
-      for (const sponsor of defaultEventSponsors) {
-        transaction.set(sponsorsRef.doc(sponsor.id), {
-          ...sponsor,
-          eventSlug,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
-    }
-  });
   const snapshot = await sponsorsRef.orderBy("createdAt", "asc").get();
 
   return {
@@ -3156,7 +3120,7 @@ export const listEventSponsors = onCall(async (request) => {
 });
 
 export const saveEventSponsor = onCall(async (request) => {
-  await requireEventSponsorAdmin(request.auth?.uid);
+  const access = await requireAccess(request.auth?.uid, "sponsors.edit", SPONSOR_ADMIN_MESSAGES);
   if (typeof request.data !== "object" || request.data === null || Array.isArray(request.data)) {
     throw new HttpsError("invalid-argument", "Enter valid sponsor details.");
   }
@@ -3195,6 +3159,16 @@ export const saveEventSponsor = onCall(async (request) => {
   if (sponsorId && (!existing?.exists || existing.data()?.eventSlug !== eventSlug)) {
     throw new HttpsError("not-found", "We could not find this event sponsor.");
   }
+  /*
+   * Moving a sponsor to Confirmed is the dashboard's Verify action, and it is
+   * the one change here that asserts money is coming. Both of today's roles
+   * hold sponsors.confirm, so nobody loses the action; naming it means a
+   * future role can be given sponsor editing without it.
+   */
+  if (status === "Confirmed" && existing?.data()?.status !== "Confirmed" &&
+    !access.permissions.has("sponsors.confirm")) {
+    throw new HttpsError("permission-denied", "You do not have permission to confirm a sponsor.");
+  }
   await sponsorRef.set({
     eventSlug,
     companyName,
@@ -3212,7 +3186,7 @@ export const saveEventSponsor = onCall(async (request) => {
 });
 
 export const deleteEventSponsor = onCall(async (request) => {
-  await requireEventSponsorAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "sponsors.delete", SPONSOR_ADMIN_MESSAGES);
   const sponsorId = typeof request.data?.id === "string" ? request.data.id.trim() : "";
   if (!sponsorId) throw new HttpsError("invalid-argument", "Choose a valid event sponsor.");
   const sponsorRef = db.collection("eventSponsors").doc(sponsorId);
@@ -3360,7 +3334,7 @@ export const submitSponsorInquiry = onCall({
 });
 
 export const listSponsorInquiries = onCall(async (request) => {
-  await requireEventSponsorAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "sponsors.enquiries.view", SPONSOR_ADMIN_MESSAGES);
   const snapshot = await db.collection("eventSponsorshipInquiries")
     .where("eventSlug", "==", eventSlug)
     .limit(500)
@@ -3439,7 +3413,7 @@ async function loadSponsorInquiry(data: unknown): Promise<{
  * it, so an edit cannot store something the public form could not.
  */
 export const updateSponsorInquiry = onCall(async (request) => {
-  const uid = await requireEventSponsorAdmin(request.auth?.uid);
+  const uid = await requirePermission(request.auth?.uid, "sponsors.enquiries.edit", SPONSOR_ADMIN_MESSAGES);
   if (typeof request.data !== "object" || request.data === null || Array.isArray(request.data)) {
     throw new HttpsError("invalid-argument", "The sponsor enquiry details are invalid.");
   }
@@ -3538,7 +3512,7 @@ export const updateSponsorInquiry = onCall(async (request) => {
  * only way to clear spam that gets past Turnstile on the public form.
  */
 export const deleteSponsorInquiry = onCall(async (request) => {
-  await requireEventSponsorAdmin(request.auth?.uid);
+  await requirePermission(request.auth?.uid, "sponsors.enquiries.delete", SPONSOR_ADMIN_MESSAGES);
   const {ref: inquiryRef} = await loadSponsorInquiry(request.data);
   await inquiryRef.delete();
   return {deleted: true as const};
@@ -3546,11 +3520,10 @@ export const deleteSponsorInquiry = onCall(async (request) => {
 
 /** Returns an admin-only donations report for an inclusive Nairobi calendar-date range. */
 export const getAdminReport = onCall(async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in with an administrator account to view reports.");
-  const adminSnapshot = await db.doc(`admins/${request.auth.uid}`).get();
-  if (!adminSnapshot.exists || !isSupportedReportAdminRole(adminSnapshot.data()?.role)) {
-    throw new HttpsError("permission-denied", "Only staff or superadmins can view reports.");
-  }
+  await requirePermission(request.auth?.uid, "reports.donations.view", {
+    signedOut: "Sign in with an administrator account to view reports.",
+    denied: "Only staff or superadmins can view reports.",
+  });
 
   const data = request.data as Record<string, unknown> | null;
   if (!data || typeof data !== "object" || Array.isArray(data)) {

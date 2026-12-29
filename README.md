@@ -50,6 +50,8 @@ firebase.cmd deploy --only functions:registerEvent,functions:listEventRegistrati
 
 The cloud mode writes test registrations to production Firestore. They remain unpaid unless someone starts PayPal checkout. To show registrations on the admin dashboard, enable Email/Password sign-in in Firebase Authentication, create an admin Auth user, and add `admins/{uid}` in Firestore with a `role` of `staff` or `superadmin`.
 
+Roles and permissions are documented in [docs/rbac-permissions.md](docs/rbac-permissions.md). A record created by hand needs only `role`; `roles` is written beside it by `createAdminUser` and by `functions/scripts/migrate-admin-roles.cjs`, and an account with neither resolves to no permissions at all.
+
 ## Firebase project and billing
 
 The Firebase CLI aliases are `default` (`wahome-foundation-dev`) for development and `production` (`wahome-foundation`) for the live project. Keep local development on the emulators. The production project uses the Blaze plan so it can run Cloud Functions.
