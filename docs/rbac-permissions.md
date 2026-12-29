@@ -167,7 +167,7 @@ refuses it anyway. The button is never the control.
 | --- | --- | --- | --- |
 | `role` | `"staff" \| "superadmin"` | `createAdminUser`, the migration leaves it alone | Kept for compatibility. Still the fallback when `roles` is absent. |
 | `roles` | `string[]` | `createAdminUser`, `scripts/migrate-admin-roles.cjs` | The role ids this account holds. Preferred over `role`, except that `role: "superadmin"` still wins outright — see below. |
-| `email`, `displayName` | string | `createAdminUser` | Copies; Firebase Auth is the source of truth. |
+| `email`, `displayName` | string | `createAdminUser`, `scripts/migrate-admin-roles.cjs` | Copies; Firebase Auth is the source of truth. A record created by hand in the console usually holds only a `role`, so the migration fills these in from Auth where they are missing. A stored value is never overwritten. |
 | `createdBy`, `createdAt` | string, timestamp | `createAdminUser` | Audit only; nothing reads them. |
 
 ### `roles/{roleId}`
@@ -232,6 +232,17 @@ expected accounts and **refuses to apply if they do not match**, because who
 holds superadmin is a fact about the team that should be confirmed by eye
 before anything is written. The check only ever reports: the script never
 changes a `role` field.
+
+The three are matched **on uid, exactly** — not on email or name. One of them
+carries no email on its Firestore record at all, emails change, and a substring
+match on a name would let a new account with a familiar address pass the check.
+The uid is both the `admins/{uid}` document id and the Firebase Auth uid, and it
+does not change. The emails in `EXPECTED_SUPERADMINS` are labels for the output
+and are never matched against.
+
+The same run fills in a missing `email` or `displayName` from Firebase Auth, so
+the team list and the output of this script have something to call each person.
+The dry run prints every field it would fill, marked `[from Firebase Auth]`.
 
 Run against production by substituting `--project wahome-foundation`. Read the
 dry run first.
