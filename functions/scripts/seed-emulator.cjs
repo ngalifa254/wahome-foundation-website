@@ -1,5 +1,6 @@
 /* eslint-disable max-len */
 const {initializeApp} = require("firebase-admin/app");
+const {rolesForLegacyRole} = require("../lib/permissions.js");
 const {getAuth} = require("firebase-admin/auth");
 const {FieldValue, Timestamp, getFirestore} = require("firebase-admin/firestore");
 
@@ -46,10 +47,12 @@ async function main() {
     ensureUser(nonAdminEmail, nonAdminPassword, "Local Non-admin"),
     ensureUser(staffEmail, staffPassword, "Local Staff Admin"),
   ]);
-  await db.doc(`admins/${admin.uid}`).set({email: adminEmail, role: "superadmin", createdAt: FieldValue.serverTimestamp()});
+  // Both fields, as createAdminUser now writes them: role for compatibility,
+  // roles for resolvePermissions.
+  await db.doc(`admins/${admin.uid}`).set({email: adminEmail, role: "superadmin", roles: rolesForLegacyRole("superadmin"), createdAt: FieldValue.serverTimestamp()});
   await db.doc(`admins/${viewer.uid}`).delete();
   // Staff admin who may add users (mirrors a real team member such as Cynthia).
-  await db.doc(`admins/${staff.uid}`).set({email: staffEmail, role: "staff", createdAt: FieldValue.serverTimestamp()});
+  await db.doc(`admins/${staff.uid}`).set({email: staffEmail, role: "staff", roles: rolesForLegacyRole("staff"), createdAt: FieldValue.serverTimestamp()});
 
   const donations = [
     ["don-2025-jan", {amount: 100, currency: "USD", status: "verified", created: "2025-01-12T12:00:00Z", paid: "2025-01-12T12:02:00Z"}],

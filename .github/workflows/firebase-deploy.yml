@@ -38,6 +38,9 @@ jobs:
       - name: Lint functions
         run: npm --prefix functions run lint
 
+      - name: Test functions
+        run: npm --prefix functions test
+
       - name: Lint frontend
         working-directory: functions
         run: ./node_modules/.bin/eslint --config .eslintrc.frontend.cjs ../src
