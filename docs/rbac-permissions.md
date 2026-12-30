@@ -52,6 +52,14 @@ add or remove anyone.** It is the one thing phase 2 takes away, and
 `admins.self.view` is not part of this. It answers a different question — what
 may *I* do, rather than who is on the team — and every role holds it.
 
+**`scholarship-officer` later gained three permissions:** `records.export`,
+`records.bulk_edit` and `documents.delete`. The first two answer decision 5
+below, which had left the role without CSVs because nobody had asked for
+them. The third is the single delete this role holds, and it is a delete of
+an attachment rather than of a record: the wrong report card on a child's
+page is a thing to take down now. Nobody is assigned to this role yet, so
+this changed no live account's access.
+
 ## The roles
 
 <!-- generated:roles -->
@@ -62,7 +70,7 @@ may *I* do, rather than who is on the team — and every role holds it.
 | `staff-legacy` | Staff (legacy) | 51 | every other existing admin |
 | `race-coordinator` | Race coordinator | 21 | nobody yet |
 | `finance` | Finance | 16 | nobody yet |
-| `scholarship-officer` | Scholarship officer | 16 | nobody yet |
+| `scholarship-officer` | Scholarship officer | 19 | nobody yet |
 | `viewer` | Viewer | 16 | nobody yet |
 
 <!-- /generated:roles -->
@@ -83,9 +91,11 @@ may *I* do, rather than who is on the team — and every role holds it.
   donations report. Reads the race register to reach the payments on it, but
   cannot change a registration or a group.
 - **Scholarship officer** — applicants, scholars, past beneficiaries, their
-  documents and the resource library in Student Center: view, create and edit.
-  No deletes, no archiving, no purge, no scoring, no team management, and
-  nothing on the website dashboard.
+  documents and the resource library in Student Center: view, create and edit,
+  plus CSV exports and multi-row status changes. May detach a document; may
+  not delete an applicant, scholar, beneficiary or resource. No archiving, no
+  purge, no scoring, no bulk delete, no team management, and nothing on the
+  website dashboard.
 - **Viewer** — reads both apps and changes nothing. No exports, so nobody
   holding this role can take personal data off either system beyond what a
   screen already shows them.
@@ -180,7 +190,7 @@ tab and stored in `roles/{roleId}`. The rules, in
 | `beneficiaries.delete` | ✓ | — | — | — | — | — | Delete one past beneficiary |
 | `documents.view` | ✓ | ✓ | — | — | ✓ | ✓ | Fetch a photo, report card or document |
 | `documents.upload` | ✓ | ✓ | — | — | ✓ | — | Attach a document, report card or photo |
-| `documents.delete` | ✓ | ✓ | — | — | — | — | Detach a document and remove the stored object |
+| `documents.delete` | ✓ | ✓ | — | — | ✓ | — | Detach a document and remove the stored object |
 | `resources.view` | ✓ | ✓ | — | — | ✓ | ✓ | Folders, form templates and managed files |
 | `resources.edit` | ✓ | ✓ | — | — | ✓ | — | Upload and rename templates and managed files |
 | `resources.delete` | ✓ | — | — | — | — | — | Delete a form template or a managed file, and the stored object behind it |
@@ -188,8 +198,8 @@ tab and stored in `roles/{roleId}`. The rules, in
 | `settings.edit` | ✓ | — | — | — | — | — | Programme dates, quota and organisation details |
 | `scoring.edit` | ✓ | — | — | — | — | — | Change the four scoring weights |
 | `scoring.recompute` | ✓ | — | — | — | — | — | Rewrite total_score across every applicant |
-| `records.export` | ✓ | ✓ | — | — | — | — | CSV of a list or a selection |
-| `records.bulk_edit` | ✓ | ✓ | — | — | — | — | Multi-row status change |
+| `records.export` | ✓ | ✓ | — | — | ✓ | — | CSV of a list or a selection |
+| `records.bulk_edit` | ✓ | ✓ | — | — | ✓ | — | Multi-row status change |
 | `records.bulk_delete` | ✓ | — | — | — | — | — | Multi-row delete, required in addition to the per-collection delete permission |
 
 ### Both apps (3)
@@ -354,8 +364,15 @@ These were judgement calls. Each is a row to move, not a name to change.
    them, so a viewer without it sees broken records rather than fewer of them.
 4. **`viewer` does not hold `team.view`.** A board member or auditor does not
    need the staff list. `staff-legacy` does hold it.
-5. **`scholarship-officer` holds no `records.export`.** Not asked for, so not
-   granted; add it if officers need CSVs.
+5. **`scholarship-officer` holds `records.export`, `records.bulk_edit` and
+   `documents.delete`.** The export and the bulk edit are the ordinary shape
+   of the job, granted once they were asked for. `documents.delete` is the
+   one delete in the role, and the argument for it is that an attachment is
+   not a record: a wrong file is corrected by removing it and uploading the
+   right one, while a deleted applicant is simply gone. `records.bulk_delete`
+   stays superadmin-only and would be inert here regardless, because it is
+   required *in addition to* the per-collection delete permission, and this
+   role holds none of those.
 6. **Staff lost the ability to add and remove administrators.** The one access
    change in phase 2, and the only reading of "changes need `team.manage`" that
    is available, because `team.manage` has been a superadmin permission since

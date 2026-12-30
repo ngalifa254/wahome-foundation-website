@@ -106,6 +106,7 @@ describe("arranging a role's permissions by area", () => {
       "beneficiaries",
       "documents",
       "resources",
+      "records",
     ]);
   });
 

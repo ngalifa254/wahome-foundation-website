@@ -374,6 +374,13 @@ const SCHOLARSHIP_OFFICER_PERMISSIONS: readonly Permission[] = [
   "beneficiaries.edit",
   "documents.view",
   "documents.upload",
+  /*
+   * The one delete this role holds. A document is attached by this role in
+   * the first place, and a wrong file on a child's record - the wrong report
+   * card, somebody else's photo - is a thing to take down now, not a ticket
+   * for a superadmin. The records behind the documents stay undeletable.
+   */
+  "documents.delete",
   "resources.view",
   /*
    * Upload and rename, not delete. resources.manage used to carry deletion
@@ -381,6 +388,14 @@ const SCHOLARSHIP_OFFICER_PERMISSIONS: readonly Permission[] = [
    * tidy the resource library should not be able to empty it.
    */
   "resources.edit",
+  /*
+   * Exports and multi-row status changes, but still no multi-row delete:
+   * records.bulk_delete stays superadmin-only, and it is required in
+   * addition to the per-collection delete permission, so neither half of
+   * that pair is reachable from this role.
+   */
+  "records.export",
+  "records.bulk_edit",
 ];
 
 /** Reads both apps and changes nothing. No exports. */
@@ -459,9 +474,11 @@ export const BUILT_IN_ROLES: Readonly<Record<BuiltInRoleId, RoleDefinition>> = {
     name: "Scholarship officer",
     description:
       "Applicants, scholars, past beneficiaries, their documents and the " +
-      "resource library in Student Center: view, create and edit. No " +
-      "deletes, no archiving, no purge, no scoring, no team management, and " +
-      "nothing on the website dashboard.",
+      "resource library in Student Center: view, create and edit, plus CSV " +
+      "exports and multi-row status changes. May detach a document; may " +
+      "not delete an applicant, scholar, beneficiary or resource. No " +
+      "archiving, no purge, no scoring, no bulk delete, no team " +
+      "management, and nothing on the website dashboard.",
     permissions: SCHOLARSHIP_OFFICER_PERMISSIONS,
     builtIn: true,
   },

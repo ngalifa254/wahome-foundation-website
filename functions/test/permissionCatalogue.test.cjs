@@ -246,13 +246,34 @@ describe("the built-in roles", () => {
     }
   });
 
-  it("keeps the scholarship officer away from deletes, scoring and the team", () => {
+  it("lets the scholarship officer export, bulk-edit and detach documents", () => {
     const officer = BUILT_IN_ROLES["scholarship-officer"].permissions;
+    for (const permission of [
+      "records.export", "records.bulk_edit", "documents.delete",
+    ]) {
+      assert.equal(officer.includes(permission), true,
+        `scholarship-officer should hold ${permission}`);
+    }
+    /*
+     * records.bulk_edit without records.bulk_delete is the whole point of
+     * splitting them: a multi-row status change is a day's work, a
+     * multi-row delete is not. And bulk_delete would be inert here anyway,
+     * since it is required in addition to the per-collection delete.
+     */
+    assert.equal(officer.includes("records.bulk_delete"), false);
+  });
+
+  it("keeps the scholarship officer away from the deletes that lose a record", () => {
+    const officer = BUILT_IN_ROLES["scholarship-officer"].permissions;
+    /*
+     * documents.delete is not in this list. Detaching a wrong file is undone
+     * by uploading the right one; deleting an applicant is not undone at all.
+     */
     for (const permission of [
       "applicants.delete", "applicants.purge",
       "scholars.delete", "scholars.archive",
-      "beneficiaries.delete", "documents.delete",
-      "records.bulk_delete", "records.bulk_edit",
+      "beneficiaries.delete", "resources.delete",
+      "records.bulk_delete",
       "scoring.edit", "scoring.recompute",
       "settings.edit", "team.view", "team.manage",
       "team.manage_superadmins",
