@@ -1,14 +1,16 @@
 /* eslint-disable max-len */
 import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
-import {FieldValue, Timestamp, getFirestore, type DocumentReference} from "firebase-admin/firestore";
+import {FieldValue, Timestamp, getFirestore, type DocumentReference, type Transaction} from "firebase-admin/firestore";
 import {randomBytes, randomInt, randomUUID} from "node:crypto";
 import {setGlobalOptions} from "firebase-functions";
 import {defineSecret, defineString} from "firebase-functions/params";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
-import {adminRemovalBlocker, canGrantAdminRole} from "./adminUserAccess.js";
 import {requireAccess as requireAccessFor, requirePermission as requirePermissionFor, type AdminAccess, type PermissionMessages} from "./adminPermissions.js";
-import {rolesForLegacyRole, type Permission} from "./permissions.js";
+import {BUILT_IN_ROLES, BUILT_IN_ROLE_IDS, isBuiltInRoleId, readRoleIds, readRolePermissions, type Permission} from "./permissions.js";
+import {holdsSuperadmin, legacyRoleFor, removalBlocker, roleAssignmentBlocker, roleChangeBlocker} from "./teamChanges.js";
+import {roleIdBlocker, validateCustomRole} from "./customRoles.js";
+import {buildAuditEntry, type AuditActor, type AuditEntryInput, type RoleNames} from "./auditLog.js";
 import {ALLOWED_RACE_CATEGORIES, MPESA_CODE_MESSAGE, normalizeEmailAddress, normalizeMpesaTransactionCode, normalizePhoneNumber, normalizeRequiredText} from "./fieldValidation.js";
 import {GroupRegistrationError, normalizeGroupRegistration} from "./raceGroupRegistration.js";
 import {composeGroupConfirmationEmail, FOUNDATION_CONTACT_EMAIL} from "./raceGroupEmail.js";
@@ -1149,30 +1151,223 @@ export const reconcileRacePayPalCapture = onCall({
   return {paymentStatus: "verified" as const, paymentReceipt: capture.id};
 });
 
-/** Returns user-management permissions for the signed-in administrator. */
-export const getAdminUserManagementAccess = onCall({invoker: "public"}, async (request) => {
-  const access = await requireAccess(request.auth?.uid, "admins.self.view");
-  return {
-    canManageUsers: access.permissions.has("admins.view"),
-    canCreateSuperadmin: access.permissions.has("admins.create.superadmin"),
-  };
-});
+/*
+ * ── Team & roles ───────────────────────────────────────────────────────────
+ *
+ * One screen in the dashboard governs who is on the team, what each role may
+ * do, and keeps a record of every change to either. These callables are its
+ * server side.
+ *
+ * Reading needs team.view; every write needs team.manage; giving or taking
+ * away the superadmin role needs team.manage_superadmins on top. Those three
+ * names replaced the website's own admins.view, admins.create and
+ * admins.remove, which said the same things about the same screen under
+ * different names - see the note above admins.self.view in permissions.ts.
+ *
+ * The rules themselves are in teamChanges.ts, customRoles.ts and auditLog.ts,
+ * where they can be tested without a database. What is left here is the part
+ * that needs Firestore and Firebase Auth: reading the role catalogue, counting
+ * the superadmins inside a transaction so two demotions cannot race past each
+ * other, and writing the audit entry.
+ */
+
+/** What every read on this screen says when it refuses. */
+const TEAM_VIEW_MESSAGES: PermissionMessages = {
+  signedOut: "Sign in with an administrator account.",
+  denied: "You do not have permission to view the team.",
+};
+
+/** What every write on this screen says when it refuses. */
+const TEAM_MANAGE_MESSAGES: PermissionMessages = {
+  signedOut: "Sign in with an administrator account.",
+  denied: "You do not have permission to change the team.",
+};
+
+/** A role as the Roles tab shows it, built in or not. */
+interface RoleSummary {
+  id: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  builtIn: boolean;
+}
+
+/**
+ * Every role that exists: the built-ins from code, then the custom ones.
+ *
+ * A roles/{roleId} document whose id matches a built-in is skipped rather than
+ * merged. The seed script writes those documents so this screen can list them,
+ * but resolution reads the code definition and ignores the document, so
+ * showing the document would be showing something that is not enforced.
+ * @return {Promise<RoleSummary[]>} The roles, built-ins first.
+ */
+async function loadRoleCatalogue(): Promise<RoleSummary[]> {
+  const roles: RoleSummary[] = BUILT_IN_ROLE_IDS.map((id) => ({
+    id,
+    name: BUILT_IN_ROLES[id].name,
+    description: BUILT_IN_ROLES[id].description,
+    permissions: [...BUILT_IN_ROLES[id].permissions],
+    builtIn: true,
+  }));
+  const snapshot = await db.collection("roles").limit(200).get();
+  for (const document of snapshot.docs) {
+    if (isBuiltInRoleId(document.id)) continue;
+    const data = document.data();
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const description = typeof data.description === "string" ? data.description.trim() : "";
+    roles.push({
+      id: document.id,
+      name: name || document.id,
+      description,
+      permissions: readRolePermissions(data.permissions),
+      builtIn: false,
+    });
+  }
+  return roles;
+}
+
+/**
+ * Display names by role id, for the sentence an audit entry stores.
+ * @param {RoleSummary[]} roles The role catalogue.
+ * @return {RoleNames} Names by id.
+ */
+function roleNamesFrom(roles: readonly RoleSummary[]): RoleNames {
+  return new Map(roles.map((role) => [role.id, role.name]));
+}
+
+/**
+ * Who the person making a change is, for the audit log.
+ *
+ * The admin document is asked first and Firebase Auth fills what it is
+ * missing, which is the same order the team list uses. A failure to reach Auth
+ * leaves the name or email empty rather than failing the change: the entry
+ * still carries the uid, which is the part that identifies them.
+ * @param {string} uid The caller's Firebase Auth UID.
+ * @return {Promise<AuditActor>} The actor to record.
+ */
+async function auditActorFor(uid: string): Promise<AuditActor> {
+  const document = await db.doc(`admins/${uid}`).get();
+  const data = document.data() ?? {};
+  let email = typeof data.email === "string" ? data.email.trim() : "";
+  let name = typeof data.displayName === "string" ? data.displayName.trim() : "";
+  if (!email || !name) {
+    try {
+      const user = await getAuth(app).getUser(uid);
+      email = email || (user.email ?? "").trim();
+      name = name || (user.displayName ?? "").trim();
+    } catch (error) {
+      console.error("Could not read the acting administrator from Firebase Auth", uid,
+        error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return {uid, email, name};
+}
+
+/**
+ * Writes one audit entry.
+ *
+ * A failure here is logged and swallowed. The change it describes has already
+ * been committed, so throwing would tell the caller their change failed when
+ * it did not, and leave them to repeat it. A gap in the log is the lesser
+ * problem, and the error says so in the function logs.
+ * @param {AuditEntryInput} input The change to record.
+ * @param {RoleNames} roleNames Display names by role id.
+ * @return {Promise<void>} Nothing.
+ */
+async function recordAudit(input: AuditEntryInput, roleNames: RoleNames): Promise<void> {
+  try {
+    await db.collection("auditLog").add({
+      ...buildAuditEntry(input, roleNames),
+      at: FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    console.error("Team change succeeded but its audit entry could not be written",
+      {action: input.action, targetId: input.target.id},
+      error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+/**
+ * Every superadmin on the team, read inside a transaction.
+ *
+ * Both queries are needed because either field can make an account a
+ * superadmin: resolvePermissions honours a legacy role field of "superadmin"
+ * even when the roles array disagrees. Reading them inside the transaction is
+ * what stops two demotions, each seeing the other superadmin, from removing
+ * the last one between them.
+ * @param {Transaction} transaction The running transaction.
+ * @return {Promise<string[]>} The uids, without duplicates.
+ */
+async function superadminUidsIn(transaction: Transaction): Promise<string[]> {
+  const admins = db.collection("admins");
+  const [byField, byArray] = await Promise.all([
+    transaction.get(admins.where("role", "==", "superadmin").limit(50)),
+    transaction.get(admins.where("roles", "array-contains", "superadmin").limit(50)),
+  ]);
+  const uids = new Set<string>();
+  for (const document of [...byField.docs, ...byArray.docs]) uids.add(document.id);
+  return [...uids];
+}
+
+/**
+ * Reads a roles array out of a callable's payload.
+ * @param {unknown} value The raw roles field.
+ * @return {string[]} The trimmed, de-duplicated role ids.
+ */
+function readRequestedRoles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const roles: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const id = entry.trim();
+    if (id && !roles.includes(id)) roles.push(id);
+  }
+  return roles;
+}
+
+/**
+ * Reads a member's uid out of a callable's payload, or refuses.
+ * @param {unknown} value The raw uid field.
+ * @return {string} The trimmed uid.
+ */
+function readMemberUid(value: unknown): string {
+  const uid = typeof value === "string" ? value.trim() : "";
+  if (!uid || uid.length > 128 || uid.includes("/")) {
+    throw new HttpsError("invalid-argument", "Choose a team member.");
+  }
+  return uid;
+}
 
 /*
  * Publicly invokable transport; authorization remains enforced by the callable
  * handler.
  *
+ * canManageUsers and canCreateSuperadmin keep their old names so that a
+ * dashboard tab left open across the deploy still reads an answer it
+ * understands. They now answer about team.manage and team.manage_superadmins,
+ * which is the stricter reading: an old tab belonging to a staff account hides
+ * the Add user form rather than offering one the server would refuse.
+ */
+export const getAdminUserManagementAccess = onCall({invoker: "public"}, async (request) => {
+  const access = await requireAccess(request.auth?.uid, "admins.self.view");
+  return {
+    canManageUsers: access.permissions.has("team.manage"),
+    canCreateSuperadmin: access.permissions.has("team.manage_superadmins"),
+  };
+});
+
+/*
  * permissions is the dashboard's copy of what this account may do. It decides
- * which controls render and which are safe to call: the PayPal recovery
- * actions and the webhook setup both read it, closing two of the gotchas in
- * docs/rbac-audit.md section 6. The server checks every call regardless, so
- * the list is a hint and never the gate.
+ * which controls render and which are safe to call: the navigation, the row
+ * actions, the exports, the PayPal recovery actions and the webhook setup all
+ * read it. The server checks every call regardless, so the list is a hint and
+ * never the gate.
  */
 export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async (request) => {
   const access = await requireAccess(request.auth?.uid, "admins.self.view");
   return {
-    canManageUsers: access.permissions.has("admins.view"),
-    canCreateSuperadmin: access.permissions.has("admins.create.superadmin"),
+    canManageUsers: access.permissions.has("team.manage"),
+    canCreateSuperadmin: access.permissions.has("team.manage_superadmins"),
     role: access.role,
     roles: access.roles,
     permissions: [...access.permissions],
@@ -1180,11 +1375,11 @@ export const getAdminUserManagementAccessV2 = onCall({invoker: "public"}, async 
 });
 
 /**
- * Loads each admin account's Firebase Auth email and name, in batches of 100.
- * Firebase Auth is the source of truth for both: an admin record created
- * outside the dashboard holds only a role, so without this the account has no
- * email to show. A lookup failure never hides a team member, because the row
- * falls back to whatever the Firestore document holds.
+ * Loads each admin account's Firebase Auth email, name and last sign-in, in
+ * batches of 100. Firebase Auth is the source of truth for all three: an admin
+ * record created outside the dashboard holds only a role, so without this the
+ * account has no email to show. A lookup failure never hides a team member,
+ * because the row falls back to whatever the Firestore document holds.
  * @param {string[]} uids The admin document ids (Firebase Auth UIDs).
  * @return {Promise<Map<string, AdminAuthDetails>>} Auth details by UID.
  */
@@ -1197,7 +1392,11 @@ async function getAdminAuthDetails(uids: string[]): Promise<Map<string, AdminAut
     try {
       const {users} = await auth.getUsers(identifiers);
       for (const user of users) {
-        details.set(user.uid, {email: user.email, displayName: user.displayName});
+        details.set(user.uid, {
+          email: user.email,
+          displayName: user.displayName,
+          lastSignInTime: user.metadata.lastSignInTime,
+        });
       }
     } catch (error) {
       console.error("Could not read Firebase Auth details for the team list", error instanceof Error ? error.message : "unknown error");
@@ -1206,38 +1405,63 @@ async function getAdminAuthDetails(uids: string[]): Promise<Map<string, AdminAut
   return details;
 }
 
-/** Lists administrator accounts for users who can manage the team. */
-export const listAdminUsers = onCall({invoker: "public"}, async (request) => {
-  const access = await requireAccess(request.auth?.uid, "admins.self.view");
-  if (!access.permissions.has("admins.view")) {
-    throw new HttpsError("permission-denied", "You do not have permission to view the team.");
-  }
+/** Lists the team: name, email, roles and last sign-in. */
+export const listTeamMembers = onCall({invoker: "public"}, async (request) => {
+  await requirePermission(request.auth?.uid, "team.view", TEAM_VIEW_MESSAGES);
   const snapshot = await db.collection("admins").limit(200).get();
   const authDetails = await getAdminAuthDetails(snapshot.docs.map((document) => document.id));
-  const users = snapshot.docs
+  const members = snapshot.docs
     .map((document) => toAdminTeamRow(document.id, document.data(), authDetails.get(document.id)))
     .filter((row): row is AdminTeamRow => row !== null);
-  return {users: sortAdminTeam(users)};
+  return {members: sortAdminTeam(members)};
 });
 
-/** Creates an admin account and its corresponding Firestore role record. */
-export const createAdminUser = onCall({invoker: "public"}, async (request) => {
-  const access = await requireAccess(request.auth?.uid, "admins.self.view");
-  if (!access.permissions.has("admins.create")) {
-    throw new HttpsError("permission-denied", "You do not have permission to add administrators.");
+/** Lists every role, with how many people hold each one. */
+export const listRoles = onCall({invoker: "public"}, async (request) => {
+  await requirePermission(request.auth?.uid, "team.view", TEAM_VIEW_MESSAGES);
+  const [roles, admins] = await Promise.all([
+    loadRoleCatalogue(),
+    db.collection("admins").limit(200).get(),
+  ]);
+  /*
+   * Counted here rather than per role, because one read of the team answers it
+   * for every role at once. The Roles tab needs the count to explain why a
+   * role cannot be deleted; deleteCustomRole checks again for itself, since
+   * this number is a page-load old by the time anyone clicks.
+   */
+  const assigned = new Map<string, number>();
+  for (const document of admins.docs) {
+    const data = document.data();
+    const held = readRoleIds(data);
+    /*
+     * An account still carrying the legacy superadmin field counts towards the
+     * superadmin role whether or not its array names it, because that is what
+     * resolution does with it.
+     */
+    if (data.role === "superadmin" && !held.includes("superadmin")) held.push("superadmin");
+    for (const roleId of held) assigned.set(roleId, (assigned.get(roleId) ?? 0) + 1);
   }
+  return {
+    roles: roles.map((role) => ({...role, assignedCount: assigned.get(role.id) ?? 0})),
+  };
+});
 
+/** Adds a team member: a sign-in account, an admin record and the roles. */
+export const addTeamMember = onCall({invoker: "public"}, async (request) => {
+  const access = await requireAccess(request.auth?.uid, "team.manage", TEAM_MANAGE_MESSAGES);
   const data = request.data as Record<string, unknown> | null;
-  if (!data) throw new HttpsError("invalid-argument", "Enter the new administrator's details.");
+  if (!data) throw new HttpsError("invalid-argument", "Enter the new team member's details.");
   const displayName = requiredText(data, "displayName", 120);
   const email = validateEmail(data.email);
-  const requestedRole = data.role === undefined || data.role === null || data.role === "" ? "staff" : data.role;
-  if (requestedRole !== "staff" && requestedRole !== "superadmin") {
-    throw new HttpsError("invalid-argument", "Choose a valid administrator role.");
-  }
-  if (!canGrantAdminRole(access.role, requestedRole, access.permissions.has("admins.create.superadmin"))) {
-    throw new HttpsError("permission-denied", "Only a superadmin can grant the superadmin role.");
-  }
+  const roles = readRequestedRoles(data.roles);
+
+  const catalogue = await loadRoleCatalogue();
+  const blocker = roleAssignmentBlocker({
+    roles,
+    knownRoleIds: catalogue.map((role) => role.id),
+    actorMayManageSuperadmins: access.permissions.has("team.manage_superadmins"),
+  });
+  if (blocker) throw new HttpsError("permission-denied", blocker);
 
   const auth = getAuth(app);
   let createdUser: Awaited<ReturnType<typeof auth.createUser>> | undefined;
@@ -1252,13 +1476,14 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
       email,
       displayName,
       /*
-       * Both fields, deliberately. role is what every older reader still
-       * consults and what the compatibility path in resolvePermissions falls
-       * back to; roles is what it prefers. scripts/migrate-admin-roles.cjs
-       * writes the same pair onto the accounts that predate this.
+       * Both fields, always together. role is what the Firestore rules,
+       * scholar-app and resolvePermissions' compatibility path still read;
+       * roles is what resolution prefers. Writing one without the other is how
+       * the two drift apart, and a drifted record resolves by the legacy field
+       * - which would quietly make a demoted account a superadmin again.
        */
-      role: requestedRole,
-      roles: rolesForLegacyRole(requestedRole),
+      role: legacyRoleFor(roles),
+      roles,
       createdBy: request.auth!.uid,
       createdAt: FieldValue.serverTimestamp(),
     });
@@ -1279,47 +1504,96 @@ export const createAdminUser = onCall({invoker: "public"}, async (request) => {
     throw new HttpsError("internal", "Could not create the admin account. Please try again.");
   }
 
-  return {
-    uid: createdUser.uid,
-    email,
-    displayName,
-    role: requestedRole,
-  };
+  await recordAudit({
+    action: "member.added",
+    actor: await auditActorFor(request.auth!.uid),
+    target: {type: "member", id: createdUser.uid, label: displayName},
+    before: null,
+    after: {roles},
+  }, roleNamesFrom(catalogue));
+
+  return {uid: createdUser.uid, email, displayName, roles, role: legacyRoleFor(roles)};
+});
+
+/** Changes which roles a team member holds. */
+export const setTeamMemberRoles = onCall({invoker: "public"}, async (request) => {
+  const access = await requireAccess(request.auth?.uid, "team.manage", TEAM_MANAGE_MESSAGES);
+  const callerUid = request.auth!.uid;
+  const data = request.data as Record<string, unknown> | null;
+  const targetUid = readMemberUid(data?.uid);
+  const roles = readRequestedRoles(data?.roles);
+  const catalogue = await loadRoleCatalogue();
+  const knownRoleIds = catalogue.map((role) => role.id);
+  const mayManageSuperadmins = access.permissions.has("team.manage_superadmins");
+
+  const targetRef = db.collection("admins").doc(targetUid);
+  const change = await db.runTransaction(async (transaction) => {
+    const targetDoc = await transaction.get(targetRef);
+    if (!targetDoc.exists) return null;
+    const targetData = targetDoc.data() ?? {};
+    const superadminUids = await superadminUidsIn(transaction);
+    const blocker = roleChangeBlocker({
+      actorUid: callerUid,
+      actorMayManageSuperadmins: mayManageSuperadmins,
+      targetUid,
+      targetIsSuperadmin: holdsSuperadmin(targetData),
+      superadminUids,
+      roles,
+      knownRoleIds,
+    });
+    if (blocker) throw new HttpsError("permission-denied", blocker);
+    const before = readRoleIds(targetData);
+    transaction.update(targetRef, {role: legacyRoleFor(roles), roles});
+    return {
+      before,
+      label: String(targetData.displayName ?? targetData.email ?? "").trim() || targetUid,
+    };
+  });
+  if (!change) {
+    throw new HttpsError("not-found", "This team member was already removed.");
+  }
+
+  await recordAudit({
+    action: "member.roles_changed",
+    actor: await auditActorFor(callerUid),
+    target: {type: "member", id: targetUid, label: change.label},
+    before: {roles: change.before},
+    after: {roles},
+  }, roleNamesFrom(catalogue));
+
+  return {uid: targetUid, roles, role: legacyRoleFor(roles)};
 });
 
 /**
- * Removes an admin account: deletes its role record and its sign-in account.
- * Access ends at once because every admin function checks the role record.
+ * Removes a team member: deletes their admin record and their sign-in account.
+ * Access ends at once because every admin callable reads the admin record.
  */
-export const removeAdminUser = onCall({invoker: "public"}, async (request) => {
-  const access = await requireAccess(request.auth?.uid, "admins.self.view");
+export const removeTeamMember = onCall({invoker: "public"}, async (request) => {
+  const access = await requireAccess(request.auth?.uid, "team.manage", TEAM_MANAGE_MESSAGES);
   const callerUid = request.auth!.uid;
-  const data = request.data as Record<string, unknown> | null;
-  const targetUid = typeof data?.uid === "string" ? data.uid.trim() : "";
-  if (!targetUid || targetUid.length > 128 || targetUid.includes("/")) {
-    throw new HttpsError("invalid-argument", "Choose a team member to remove.");
-  }
+  const targetUid = readMemberUid((request.data as Record<string, unknown> | null)?.uid);
+  const mayManageSuperadmins = access.permissions.has("team.manage_superadmins");
 
   const targetRef = db.collection("admins").doc(targetUid);
   const removed = await db.runTransaction(async (transaction) => {
     const targetDoc = await transaction.get(targetRef);
     if (!targetDoc.exists) return null;
-    const targetRole = targetDoc.data()?.role;
-    const superadmins = await transaction.get(
-      db.collection("admins").where("role", "==", "superadmin").limit(2),
-    );
-    const blocker = adminRemovalBlocker({
-      callerUid,
-      callerRole: access.role,
-      callerCanManageUsers: access.permissions.has("admins.remove"),
+    const targetData = targetDoc.data() ?? {};
+    const superadminUids = await superadminUidsIn(transaction);
+    const blocker = removalBlocker({
+      actorUid: callerUid,
+      actorMayManageSuperadmins: mayManageSuperadmins,
       targetUid,
-      targetRole,
-      superadminCount: superadmins.size,
-      callerCanRemoveSuperadmin: access.permissions.has("admins.remove.superadmin"),
+      targetIsSuperadmin: holdsSuperadmin(targetData),
+      superadminUids,
     });
     if (blocker) throw new HttpsError("permission-denied", blocker);
     transaction.delete(targetRef);
-    return {email: String(targetDoc.data()?.email ?? "")};
+    return {
+      email: String(targetData.email ?? ""),
+      roles: readRoleIds(targetData),
+      label: String(targetData.displayName ?? targetData.email ?? "").trim() || targetUid,
+    };
   });
   if (!removed) {
     throw new HttpsError("not-found", "This team member was already removed.");
@@ -1332,13 +1606,172 @@ export const removeAdminUser = onCall({invoker: "public"}, async (request) => {
     const errorCode = typeof error === "object" && error !== null && "code" in error ?
       String((error as {code: unknown}).code) : "";
     if (errorCode !== "auth/user-not-found") {
-      // The role record is gone, so dashboard access has already ended.
+      // The admin record is gone, so dashboard access has already ended.
       console.error("Admin role removed but sign-in account deletion failed", targetUid,
         error instanceof Error ? error.message : "unknown error");
     }
   }
   console.info("Admin account removed", {removedUid: targetUid, removedBy: callerUid});
+
+  await recordAudit({
+    action: "member.removed",
+    actor: await auditActorFor(callerUid),
+    target: {type: "member", id: targetUid, label: removed.label},
+    before: {roles: removed.roles},
+    after: null,
+  }, roleNamesFrom(await loadRoleCatalogue()));
+
   return {uid: targetUid, email: removed.email};
+});
+
+/** Creates a custom role, or saves an edit to one. */
+export const saveCustomRole = onCall({invoker: "public"}, async (request) => {
+  const access = await requireAccess(request.auth?.uid, "team.manage", TEAM_MANAGE_MESSAGES);
+  const data = request.data as Record<string, unknown> | null;
+  if (!data) throw new HttpsError("invalid-argument", "Enter the role's details.");
+  const checked = validateCustomRole(data, {
+    actorMayManageSuperadmins: access.permissions.has("team.manage_superadmins"),
+  });
+  if (!checked.ok) throw new HttpsError("invalid-argument", checked.message);
+  const role = checked.role;
+
+  const roleRef = db.collection("roles").doc(role.id);
+  const saved = await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(roleRef);
+    const isEdit = typeof data.id === "string" && data.id.trim() !== "";
+    if (!isEdit && existing.exists) {
+      throw new HttpsError("already-exists",
+        `A role called "${role.name}" already exists. Choose another name.`);
+    }
+    if (isEdit && !existing.exists) {
+      throw new HttpsError("not-found", "This role has already been deleted.");
+    }
+    const previous = existing.data();
+    transaction.set(roleRef, {
+      name: role.name,
+      description: role.description,
+      permissions: [...role.permissions],
+      builtIn: false,
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: request.auth!.uid,
+      ...(existing.exists ? {} : {
+        createdAt: FieldValue.serverTimestamp(),
+        createdBy: request.auth!.uid,
+      }),
+    }, {merge: true});
+    return {
+      created: !existing.exists,
+      before: previous ? {
+        name: typeof previous.name === "string" ? previous.name : role.id,
+        description: typeof previous.description === "string" ? previous.description : "",
+        permissions: readRolePermissions(previous.permissions),
+      } : null,
+    };
+  });
+
+  await recordAudit({
+    action: saved.created ? "role.created" : "role.updated",
+    actor: await auditActorFor(request.auth!.uid),
+    target: {type: "role", id: role.id, label: role.name},
+    before: saved.before,
+    after: {
+      name: role.name,
+      description: role.description,
+      permissions: [...role.permissions],
+    },
+  }, roleNamesFrom(await loadRoleCatalogue()));
+
+  return {
+    id: role.id,
+    name: role.name,
+    description: role.description,
+    permissions: [...role.permissions],
+    builtIn: false,
+    created: saved.created,
+  };
+});
+
+/** Deletes a custom role, provided nobody holds it. */
+export const deleteCustomRole = onCall({invoker: "public"}, async (request) => {
+  await requireAccess(request.auth?.uid, "team.manage", TEAM_MANAGE_MESSAGES);
+  const roleId = typeof (request.data as Record<string, unknown> | null)?.id === "string" ?
+    String((request.data as Record<string, unknown>).id).trim() : "";
+  const blocker = roleIdBlocker(roleId);
+  if (blocker) throw new HttpsError("invalid-argument", blocker);
+
+  /*
+   * The holders are counted inside the transaction, so a role cannot be
+   * deleted in the same moment somebody is being given it. Without that, the
+   * member would be left holding an id that resolves to no permissions, and
+   * would be signed out on their next call with nothing to explain why.
+   */
+  const roleRef = db.collection("roles").doc(roleId);
+  const deleted = await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(roleRef);
+    if (!existing.exists) return null;
+    const holders = await transaction.get(
+      db.collection("admins").where("roles", "array-contains", roleId).limit(2),
+    );
+    if (holders.size > 0) {
+      throw new HttpsError("failed-precondition",
+        holders.size === 1 ?
+          "One team member still holds this role. Change their roles first." :
+          "Team members still hold this role. Change their roles first.");
+    }
+    const data = existing.data() ?? {};
+    transaction.delete(roleRef);
+    return {
+      name: typeof data.name === "string" ? data.name : roleId,
+      description: typeof data.description === "string" ? data.description : "",
+      permissions: readRolePermissions(data.permissions),
+    };
+  });
+  if (!deleted) throw new HttpsError("not-found", "This role has already been deleted.");
+
+  await recordAudit({
+    action: "role.deleted",
+    actor: await auditActorFor(request.auth!.uid),
+    target: {type: "role", id: roleId, label: deleted.name},
+    before: deleted,
+    after: null,
+  }, roleNamesFrom(await loadRoleCatalogue()));
+
+  return {id: roleId, name: deleted.name};
+});
+
+/**
+ * The audit log, newest first.
+ *
+ * One page, ordered by time and nothing else, so no composite index is needed
+ * and no filter can hide an entry the caller did not ask to hide. The Audit
+ * log tab filters by person in the browser, over this page.
+ */
+export const listTeamAuditLog = onCall({invoker: "public"}, async (request) => {
+  await requirePermission(request.auth?.uid, "team.view", TEAM_VIEW_MESSAGES);
+  const requested = Number((request.data as Record<string, unknown> | null)?.limit);
+  const limit = Number.isFinite(requested) ?
+    Math.min(Math.max(Math.trunc(requested), 1), 500) :
+    200;
+  const snapshot = await db.collection("auditLog").orderBy("at", "desc").limit(limit).get();
+  const entries = snapshot.docs.map((document) => {
+    const data = document.data();
+    const at = data.at;
+    return {
+      id: document.id,
+      at: at instanceof Timestamp ? at.toDate().toISOString() : "",
+      action: String(data.action ?? ""),
+      actorUid: String(data.actorUid ?? ""),
+      actorEmail: String(data.actorEmail ?? ""),
+      actorName: String(data.actorName ?? ""),
+      targetType: String(data.targetType ?? ""),
+      targetId: String(data.targetId ?? ""),
+      targetLabel: String(data.targetLabel ?? ""),
+      summary: String(data.summary ?? ""),
+      before: (data.before ?? null) as Record<string, unknown> | null,
+      after: (data.after ?? null) as Record<string, unknown> | null,
+    };
+  });
+  return {entries, limit};
 });
 
 export const ensurePayPalWebhook = onCall({

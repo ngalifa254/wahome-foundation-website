@@ -78,30 +78,38 @@ const CALLABLE_PERMISSIONS = {
   deleteSponsorInquiry: "sponsors.enquiries.delete",
   // Reports
   getAdminReport: "reports.donations.view",
-  // Administrator accounts
+  // The signed-in account asking about itself
   getAdminUserManagementAccess: "admins.self.view",
   getAdminUserManagementAccessV2: "admins.self.view",
-  listAdminUsers: "admins.self.view",
-  createAdminUser: "admins.self.view",
-  removeAdminUser: "admins.self.view",
+  // Team & roles (phase 2)
+  listTeamMembers: "team.view",
+  listRoles: "team.view",
+  listTeamAuditLog: "team.view",
+  addTeamMember: "team.manage",
+  setTeamMemberRoles: "team.manage",
+  removeTeamMember: "team.manage",
+  saveCustomRole: "team.manage",
+  deleteCustomRole: "team.manage",
 };
 
 /*
  * The checks that run inside a callable, after the outer guard.
  *
- * Five callables ask twice. The admin-account ones are guarded by
- * admins.self.view - "are you an administrator at all" - and then make the
- * real decision against a second permission, which is how they kept their
- * own refusal wording. saveEventSponsor and listGeneralDonations each have a
- * narrower permission for one part of what they do.
+ * Six callables ask twice. The four team writes are guarded by team.manage
+ * and then ask for team.manage_superadmins before letting the superadmin role
+ * be given, taken away, or written into a custom role: without that second
+ * check, anyone who can edit roles could write themselves one that grants it.
+ * saveEventSponsor and listGeneralDonations each have a narrower permission
+ * for one part of what they do.
  *
- * So holding the outer permission is not the same as being able to use the
- * callable, and the matrix below checks both halves.
+ * So holding the outer permission is not the same as being able to do
+ * everything the callable does, and the matrix below checks both halves.
  */
 const SECOND_STAGE_PERMISSIONS = {
-  listAdminUsers: "admins.view",
-  createAdminUser: "admins.create",
-  removeAdminUser: "admins.remove",
+  addTeamMember: "team.manage_superadmins",
+  setTeamMemberRoles: "team.manage_superadmins",
+  removeTeamMember: "team.manage_superadmins",
+  saveCustomRole: "team.manage_superadmins",
   saveEventSponsor: "sponsors.confirm",
   listGeneralDonations: "donations.test.view",
 };
@@ -196,6 +204,17 @@ describe("every admin callable demands its audited permission", () => {
 describe("the permission matrix", () => {
   const everyPermission = [...new Set(Object.values(CALLABLE_PERMISSIONS))];
 
+  /*
+   * The one thing a staff account could do before and cannot now.
+   *
+   * Managing the administrator team used to need admins.create and
+   * admins.remove, which staff held. Phase 2 put the one Team & roles screen
+   * behind team.manage, which is a superadmin permission, so a staff account
+   * can still see the team and can no longer change it. Everything else below
+   * is unchanged, which is why this list has exactly one entry.
+   */
+  const TAKEN_FROM_STAFF = ["team.manage"];
+
   it("gives a superadmin every permission, migrated or not", () => {
     for (const record of [SUPERADMIN_LEGACY, SUPERADMIN_MIGRATED]) {
       const granted = resolvePermissions(record);
@@ -216,17 +235,28 @@ describe("the permission matrix", () => {
     for (const record of [STAFF_LEGACY, STAFF_MIGRATED]) {
       const granted = resolvePermissions(record);
       for (const permission of everyPermission) {
+        if (TAKEN_FROM_STAFF.includes(permission)) continue;
         assert.equal(granted.has(permission), true,
           `a staff account must keep ${permission}`);
       }
     }
   });
 
-  it("still withholds the two superadmin-only admin powers from staff", () => {
+  it("withholds managing the team from staff, and nothing else", () => {
+    /*
+     * The other half of the statement above: the exception list is honoured,
+     * not merely skipped. A staff account holds team.view, so it reaches the
+     * Team & roles screen and reads it; team.manage and
+     * team.manage_superadmins are what it no longer has.
+     */
     for (const record of [STAFF_LEGACY, STAFF_MIGRATED]) {
       const granted = resolvePermissions(record);
-      assert.equal(granted.has("admins.create.superadmin"), false);
-      assert.equal(granted.has("admins.remove.superadmin"), false);
+      assert.equal(granted.has("team.view"), true);
+      for (const permission of TAKEN_FROM_STAFF) {
+        assert.equal(granted.has(permission), false,
+          `a staff account must not hold ${permission}`);
+      }
+      assert.equal(granted.has("team.manage_superadmins"), false);
     }
   });
 
@@ -273,7 +303,7 @@ describe("the permission matrix", () => {
     // Neither role reconciles and coordinates at once, but the union does.
     assert.equal(granted.has("payments.paypal.reconcile"), true);
     // And still nothing either of them withholds.
-    assert.equal(granted.has("admins.create.superadmin"), false);
+    assert.equal(granted.has("team.manage_superadmins"), false);
     assert.equal(granted.has("applicants.view"), false);
   });
 
@@ -315,19 +345,16 @@ describe("what each new role can actually reach", () => {
       "cancelRaceRegistration",
       "confirmRaceGroup",
       "confirmRaceRegistration",
-      "createAdminUser",
       "deleteEventSponsor",
       "deleteSponsorInquiry",
       "getAdminUserManagementAccess",
       "getAdminUserManagementAccessV2",
       "getRacePaymentStatus",
-      "listAdminUsers",
       "listEventRegistrations",
       "listEventSponsors",
       "listRaceGroups",
       "listSponsorInquiries",
       "previewRaceGroupWithdrawal",
-      "removeAdminUser",
       "saveEventSponsor",
       "switchRaceRegistrationToMpesa",
       "unconfirmRaceRegistration",
@@ -359,34 +386,37 @@ describe("what each new role can actually reach", () => {
 
   it("gives the scholarship officer nothing on this app but its own access", () => {
     assert.deepEqual(reachable("scholarship-officer"), [
-      "createAdminUser",
       "getAdminUserManagementAccess",
       "getAdminUserManagementAccessV2",
-      "listAdminUsers",
-      "removeAdminUser",
     ]);
   });
 
-  it("stops the new roles at the admin-account callables second check", () => {
+  it("keeps every role but superadmin out of the Team & roles screen", () => {
     /*
-     * race-coordinator and the rest reach these callables - every role holds
-     * admins.self.view - but the second check inside is what decides, and none
-     * of them holds it. Reaching a callable is not using it.
+     * None of the four new roles can see or change the team. Each still
+     * reaches the two access callables, because every role holds
+     * admins.self.view - that is the dashboard asking who it is talking to,
+     * and without it the shell cannot finish loading.
      */
     for (const roleId of ["race-coordinator", "finance", "scholarship-officer", "viewer"]) {
       const granted = resolvePermissions({roles: [roleId]});
-      for (const permission of ["admins.view", "admins.create", "admins.remove"]) {
+      for (const permission of ["team.view", "team.manage", "team.manage_superadmins"]) {
         assert.equal(granted.has(permission), false,
           `${roleId} must not hold ${permission}`);
       }
     }
-    // Both of today's roles do hold them, which is what kept them working.
-    for (const record of [SUPERADMIN_LEGACY, STAFF_LEGACY, STAFF_MIGRATED]) {
+    // A staff account reads the team and changes nothing.
+    for (const record of [STAFF_LEGACY, STAFF_MIGRATED]) {
       const granted = resolvePermissions(record);
-      for (const permission of ["admins.view", "admins.create", "admins.remove"]) {
-        assert.equal(granted.has(permission), true,
-          `${JSON.stringify(record)} must keep ${permission}`);
-      }
+      assert.equal(granted.has("team.view"), true);
+      assert.equal(granted.has("team.manage"), false);
+      assert.equal(granted.has("team.manage_superadmins"), false);
+    }
+    // A superadmin does all three, which is the only way back in if the last
+    // one is ever lost.
+    const superadmin = resolvePermissions(SUPERADMIN_LEGACY);
+    for (const permission of ["team.view", "team.manage", "team.manage_superadmins"]) {
+      assert.equal(superadmin.has(permission), true);
     }
   });
 
@@ -407,6 +437,9 @@ describe("what each new role can actually reach", () => {
       "deleteSponsorInquiry", "reconcileRacePayPalCapture",
       "reconcileDonationPayPalCapture", "ensurePayPalWebhook",
       "switchRaceRegistrationToMpesa",
+      "listTeamMembers", "listRoles", "listTeamAuditLog",
+      "addTeamMember", "setTeamMemberRoles", "removeTeamMember",
+      "saveCustomRole", "deleteCustomRole",
     ]) {
       assert.equal(reach.includes(callable), false,
         `a viewer must not reach ${callable}`);

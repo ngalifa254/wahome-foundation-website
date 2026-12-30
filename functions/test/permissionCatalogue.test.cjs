@@ -37,7 +37,9 @@ describe("the permission catalogue", () => {
     for (const entry of PERMISSION_CATALOGUE) {
       assert.match(entry.name, /^[a-z]+(\.[a-z_]+)+$/,
         `${entry.name} is not a dotted resource.verb name`);
-      assert.ok(entry.app === "website" || entry.app === "student-center",
+      assert.ok(
+        entry.app === "website" || entry.app === "student-center" ||
+          entry.app === "both",
         `${entry.name} belongs to no known app`);
       assert.ok(entry.summary.length > 0, `${entry.name} has no summary`);
     }
@@ -47,11 +49,46 @@ describe("the permission catalogue", () => {
     const website = PERMISSION_CATALOGUE.filter((e) => e.app === "website");
     const studentCenter = PERMISSION_CATALOGUE.filter(
       (e) => e.app === "student-center");
-    // The two audits: 36 website permissions, 31 for Student Center, plus
-    // the split of resources.manage into resources.edit and resources.delete.
-    assert.equal(website.length, 36);
-    assert.equal(studentCenter.length, 32);
-    assert.equal(PERMISSIONS.length, 68);
+    const both = PERMISSION_CATALOGUE.filter((e) => e.app === "both");
+    /*
+     * The two audits gave 36 website permissions and 31 for Student Center.
+     * Since then resources.manage was split into resources.edit and
+     * resources.delete, and phase 2 retired the five admins.* names for
+     * managing the team in favour of Student Center's team.* three, which both
+     * apps now check.
+     */
+    assert.equal(website.length, 31);
+    assert.equal(studentCenter.length, 29);
+    assert.equal(both.length, 3);
+    assert.equal(PERMISSIONS.length, 63);
+  });
+
+  it("keeps one name for managing the team, not two", () => {
+    /*
+     * The dashboard and Student Center used to name the same three decisions
+     * differently: admins.view against team.view, admins.create and
+     * admins.remove against team.manage, and admins.create.superadmin with
+     * admins.remove.superadmin against team.manage_superadmins. One Team &
+     * roles screen now serves both apps, so one vocabulary does too. Bringing
+     * either set back would mean two answers to the same question.
+     */
+    for (const retired of [
+      "admins.view", "admins.create", "admins.remove",
+      "admins.create.superadmin", "admins.remove.superadmin",
+    ]) {
+      assert.equal(isPermission(retired), false,
+        `${retired} was retired in favour of a team.* permission`);
+    }
+    for (const kept of [
+      "team.view", "team.manage", "team.manage_superadmins",
+    ]) {
+      assert.equal(isPermission(kept), true);
+      const entry = PERMISSION_CATALOGUE.find((e) => e.name === kept);
+      assert.equal(entry.app, "both", `${kept} must apply to both apps`);
+    }
+    // admins.self.view is a different question: what may I do, not who is on
+    // the team. Every role holds it, so it stays.
+    assert.equal(isPermission("admins.self.view"), true);
   });
 
   it("recognizes its own names and nothing else", () => {
@@ -118,7 +155,7 @@ describe("the built-in roles", () => {
     for (const permission of PERMISSIONS) assert.equal(held.has(permission), true);
   });
 
-  it("withholds fourteen powers from staff-legacy and no others", () => {
+  it("withholds twelve powers from staff-legacy and no others", () => {
     /*
      * This is the compatibility promise, stated once. The website audit's
      * section 5 says a staff account could do everything but grant or remove a
@@ -133,8 +170,6 @@ describe("the built-in roles", () => {
      * than widening a compatibility role by accident.
      */
     assert.deepEqual([...SUPERADMIN_ONLY_PERMISSIONS], [
-      "admins.create.superadmin",
-      "admins.remove.superadmin",
       "applicants.delete",
       "applicants.purge",
       "scholars.archive",
@@ -150,7 +185,7 @@ describe("the built-in roles", () => {
     ]);
 
     const staff = new Set(BUILT_IN_ROLES["staff-legacy"].permissions);
-    assert.equal(staff.size, 54);
+    assert.equal(staff.size, 51);
     const missing = PERMISSIONS.filter((permission) => !staff.has(permission));
     assert.deepEqual(missing, [...SUPERADMIN_ONLY_PERMISSIONS]);
   });
@@ -243,7 +278,7 @@ describe("the built-in roles", () => {
     for (const permission of [
       "payments.paypal.reconcile", "payments.paypal.configure",
       "donations.view", "reports.donations.view",
-      "admins.view", "admins.create", "admins.remove",
+      "team.view", "team.manage", "team.manage_superadmins",
     ]) {
       assert.equal(coordinator.includes(permission), false,
         `race-coordinator must not hold ${permission}`);
@@ -294,7 +329,28 @@ describe("docs/rbac-permissions.md", () => {
     }
   });
 
+  /*
+   * The names phase 2 retired. The document explains the retirement, so it
+   * names them on purpose, and they are listed here rather than exempted by a
+   * looser pattern: each one is asserted to be gone from the catalogue too, so
+   * this list cannot quietly become a way to document a permission that still
+   * exists under another name.
+   */
+  const RETIRED = [
+    "admins.view",
+    "admins.create",
+    "admins.remove",
+    "admins.create.superadmin",
+    "admins.remove.superadmin",
+    "resources.manage",
+  ];
+
   it("documents no permission that does not exist", () => {
+    for (const name of RETIRED) {
+      assert.equal(isPermission(name), false,
+        `${name} is in the catalogue, so it is not retired and the ` +
+        "document should not describe it as such");
+    }
     const quoted = doc.match(/`[a-z]+(?:\.[a-z_]+)+`/g) ?? [];
     const names = new Set(quoted.map((value) => value.slice(1, -1)));
     for (const name of names) {
@@ -303,6 +359,7 @@ describe("docs/rbac-permissions.md", () => {
       const namespace = name.split(".")[0];
       const known = new Set(PERMISSION_CATALOGUE.map((e) => e.name.split(".")[0]));
       if (!known.has(namespace)) continue;
+      if (RETIRED.includes(name)) continue;
       assert.equal(isPermission(name), true,
         `docs/rbac-permissions.md names ${name}, which is not in the catalogue`);
     }
