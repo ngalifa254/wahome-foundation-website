@@ -50,7 +50,9 @@ firebase.cmd deploy --only functions:registerEvent,functions:listEventRegistrati
 
 The cloud mode writes test registrations to production Firestore. They remain unpaid unless someone starts PayPal checkout. To show registrations on the admin dashboard, enable Email/Password sign-in in Firebase Authentication, create an admin Auth user, and add `admins/{uid}` in Firestore with a `role` of `staff` or `superadmin`.
 
-Roles and permissions are documented in [docs/rbac-permissions.md](docs/rbac-permissions.md). A record created by hand needs only `role`; `roles` is written beside it by `createAdminUser` and by `functions/scripts/migrate-admin-roles.cjs`, and an account with neither resolves to no permissions at all.
+Roles and permissions are documented in [docs/rbac-permissions.md](docs/rbac-permissions.md). A record created by hand needs only `role`; `roles` is written beside it by the Team & roles screen and by `functions/scripts/migrate-admin-roles.cjs`, and an account with neither resolves to no permissions at all.
+
+Once one administrator can sign in, the rest of the team is managed from the dashboard: **Settings → Team & roles**, under the account menu. It lists the team, defines the roles, and records every change to either. Seeing it needs `team.view`; changing anything needs `team.manage`, which only a superadmin has.
 
 ## Firebase project and billing
 

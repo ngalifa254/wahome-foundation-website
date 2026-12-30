@@ -1,0 +1,68 @@
+/*
+ * Settings → Team & roles.
+ *
+ * Built from the same tokens as the rest of the dashboard: hairline rules
+ * rather than cards, 14px body text, the sub-line in muted grey. Nothing here
+ * introduces a colour or a radius of its own.
+ *
+ * The one new shape is the permission picker, which has to show sixty-three
+ * choices without becoming a wall. It is laid out in columns that collapse to
+ * one on a phone, and every choice leads with its plain-language summary, with
+ * the dotted name after it in the monospace the audit log also uses.
+ */
+
+/* ── Roles: a list of expandable rows, not cards with borders all round ── */
+.admin-role-cards { margin: 12px 0 0; padding: 0; list-style: none; }
+.admin-role-card { padding: 14px 0; border-top: 1px solid var(--border); }
+.admin-role-card:last-child { border-bottom: 1px solid var(--border); }
+.admin-role-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+.admin-role-toggle { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 0; }
+.admin-role-name { color: var(--foreground); font-size: 15px; font-weight: 600; }
+.admin-role-id, .admin-audit-detail code, .admin-permission-list code, .admin-permission-choices code, .admin-field-help code {
+  color: var(--muted-foreground); font-family: var(--font-mono, ui-monospace, "SFMono-Regular", Menlo, monospace); font-size: 12px;
+}
+.admin-role-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-left: auto; color: var(--muted-foreground); font-size: 13px; }
+.admin-role-badge { border-radius: calc(var(--radius) - 4px); background: var(--sky-soft); padding: 1px 6px; color: var(--foreground); font-size: 11px; font-weight: 500; }
+.admin-role-actions { display: flex; gap: 12px; }
+.admin-role-description { margin: 6px 0 0; max-width: 72ch; color: var(--muted-foreground); font-size: 14px; }
+
+/* ── Choosing roles for a member ──────────────────────────────────────── */
+.admin-role-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 24px; margin: 12px 0 0; padding: 0; list-style: none; }
+.admin-role-choices label { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; }
+.admin-role-choices input[type="checkbox"] { margin-top: 3px; flex: none; }
+.admin-role-choices input[type="checkbox"]:disabled + span { color: var(--muted-foreground); cursor: not-allowed; }
+.admin-role-choice-note { display: block; color: var(--muted-foreground); font-size: 12px; }
+
+/* ── The permission picker and the read-only permission list ──────────── */
+.admin-permission-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px 32px; margin: 12px 0 0; }
+.admin-permission-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.admin-permission-group-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0 0 6px; padding: 0; color: var(--foreground); font-size: 13px; font-weight: 600; }
+.admin-permission-count { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+.admin-permission-list { margin: 0; padding: 0; list-style: none; }
+.admin-permission-list li { padding: 3px 0; color: var(--foreground); font-size: 14px; }
+.admin-permission-list code { display: block; }
+.admin-permission-all { display: flex; align-items: center; gap: 8px; padding: 4px 0 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 13px; cursor: pointer; }
+.admin-permission-choices { margin: 6px 0 0; padding: 0; list-style: none; }
+.admin-permission-choices li { padding: 3px 0; }
+.admin-permission-choices label { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; }
+.admin-permission-choices input[type="checkbox"] { margin-top: 3px; flex: none; }
+.admin-permission-choices input[type="checkbox"]:disabled + span { color: var(--muted-foreground); cursor: not-allowed; }
+.admin-permission-choices code { display: block; }
+.admin-permission-withheld { display: block; color: var(--muted-foreground); font-size: 12px; font-style: italic; }
+
+/* ── The audit log ────────────────────────────────────────────────────── */
+.admin-audit-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.admin-audit-entry { padding: 12px 0; border-top: 1px solid var(--border); }
+.admin-audit-entry:last-child { border-bottom: 1px solid var(--border); }
+.admin-audit-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; color: var(--muted-foreground); font-size: 12px; }
+.admin-audit-action { color: var(--foreground); font-size: 12px; font-weight: 600; }
+.admin-audit-summary { margin: 4px 0 0; max-width: 80ch; color: var(--foreground); font-size: 14px; }
+.admin-audit-detail { margin: 2px 0 0; color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
+
+/* Two buttons in a table's action cell, without them wrapping mid-word. */
+.admin-row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
+
+@media (max-width: 560px) {
+  .admin-permission-groups, .admin-role-choices { grid-template-columns: minmax(0, 1fr); }
+  .admin-role-meta { margin-left: 0; }
+}
