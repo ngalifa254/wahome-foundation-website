@@ -47,10 +47,11 @@ describe("the permission catalogue", () => {
     const website = PERMISSION_CATALOGUE.filter((e) => e.app === "website");
     const studentCenter = PERMISSION_CATALOGUE.filter(
       (e) => e.app === "student-center");
-    // The two audits: 36 website permissions, 31 for Student Center.
+    // The two audits: 36 website permissions, 31 for Student Center, plus
+    // the split of resources.manage into resources.edit and resources.delete.
     assert.equal(website.length, 36);
-    assert.equal(studentCenter.length, 31);
-    assert.equal(PERMISSIONS.length, 67);
+    assert.equal(studentCenter.length, 32);
+    assert.equal(PERMISSIONS.length, 68);
   });
 
   it("recognizes its own names and nothing else", () => {
@@ -117,29 +118,64 @@ describe("the built-in roles", () => {
     for (const permission of PERMISSIONS) assert.equal(held.has(permission), true);
   });
 
-  it("gives staff-legacy everything except the five superadmin-only powers", () => {
+  it("withholds fourteen powers from staff-legacy and no others", () => {
     /*
      * This is the compatibility promise, stated once. The website audit's
      * section 5 says a staff account could do everything but grant or remove a
-     * superadmin; Student Center's section 6 says its staff could do
-     * everything but bulk delete, clear-all and superadmin membership.
+     * superadmin. The nine Student Center names after them are newer than that
+     * audit: scholar-app put every single-record delete, archiving a scholar,
+     * the programme settings and the scoring weights behind the superadmin
+     * role, so "bulk delete, clear-all and superadmin membership" no longer
+     * describes the difference between its roles.
      *
      * If a permission is added to the catalogue later, this assertion fails
      * and forces a decision about whether staff-legacy should hold it, rather
-     * than widening a frozen compatibility role by accident.
+     * than widening a compatibility role by accident.
      */
     assert.deepEqual([...SUPERADMIN_ONLY_PERMISSIONS], [
       "admins.create.superadmin",
       "admins.remove.superadmin",
+      "applicants.delete",
       "applicants.purge",
+      "scholars.archive",
+      "scholars.delete",
+      "beneficiaries.delete",
+      "resources.delete",
+      "settings.edit",
+      "scoring.edit",
+      "scoring.recompute",
       "records.bulk_delete",
+      "team.manage",
       "team.manage_superadmins",
     ]);
 
     const staff = new Set(BUILT_IN_ROLES["staff-legacy"].permissions);
-    assert.equal(staff.size, 62);
+    assert.equal(staff.size, 54);
     const missing = PERMISSIONS.filter((permission) => !staff.has(permission));
     assert.deepEqual(missing, [...SUPERADMIN_ONLY_PERMISSIONS]);
+  });
+
+  it("withholds every Student Center delete from staff-legacy", () => {
+    /*
+     * Stated separately from the list above, because this is the property that
+     * matters rather than the spelling of it: scholar-app refuses all of these
+     * to a staff account, and a staff-legacy that granted one would hand it
+     * back the moment an account was migrated.
+     */
+    const staff = new Set(BUILT_IN_ROLES["staff-legacy"].permissions);
+    const destructive = PERMISSION_CATALOGUE.filter((entry) =>
+      entry.app === "student-center" &&
+      entry.name !== "documents.delete" &&
+      (entry.name.endsWith(".delete") || entry.name === "scholars.archive" ||
+        entry.name === "applicants.purge"));
+    assert.equal(destructive.length, 6);
+    for (const entry of destructive) {
+      assert.equal(staff.has(entry.name), false,
+        `staff-legacy holds ${entry.name}, which Student Center refuses staff`);
+    }
+    // documents.delete is the exception, and deliberate: detaching a document
+    // is a staff action in Student Center and always has been.
+    assert.equal(staff.has("documents.delete"), true);
   });
 
   it("keeps the new roles inside staff-legacy, so none of them widens anything", () => {
