@@ -18,13 +18,23 @@
  * src/lib/permissions.ts, and the Firestore rules reference reads it by eye.
  * Keep it pure.
  *
- * Phase 1 changes nothing about who may do what. BUILT_IN_ROLES["staff-legacy"]
- * is a snapshot of what a "staff" account can do in both apps, and
- * "superadmin" holds everything, exactly as it did.
+ * BUILT_IN_ROLES["staff-legacy"] is a snapshot of what a "staff" account
+ * could do in both apps when phase 1 named these permissions, and
+ * "superadmin" holds everything, exactly as it did. Phase 2 changed that
+ * snapshot once, and only once: managing the administrator team moved from
+ * the website's own admins.* names onto team.manage, which staff-legacy does
+ * not hold. See the note above admins.self.view.
  */
 
-/** Which admin tool a permission belongs to. */
-export type PermissionApp = "website" | "student-center";
+/**
+ * Which admin tool enforces a permission.
+ *
+ * "both" is for the few that each app checks for itself against the same
+ * name. Team and roles is the only such area today: phase 2 built one Team &
+ * roles screen in the dashboard, and scholar-app gates its own team screen on
+ * the same three names, so a role granting them grants them everywhere.
+ */
+export type PermissionApp = "website" | "student-center" | "both";
 
 /** One permission: its name, the app that enforces it, and what it covers. */
 export interface PermissionEntry {
@@ -111,19 +121,23 @@ export const PERMISSION_CATALOGUE = [
   {name: "reports.donations.view", app: "website",
     summary: "Open the donations report for a date range"},
 
-  // ── Website: administrator accounts ─────────────────────────────────────
+  /*
+   * ── Website: the signed-in account ───────────────────────────────────
+   *
+   * The five admins.* permissions that used to sit here -- admins.view,
+   * admins.create, admins.create.superadmin, admins.remove and
+   * admins.remove.superadmin -- were the website's own names for managing the
+   * administrator team. Phase 2 replaced the Add user form with one Team &
+   * roles screen covering both apps, so they were retired in favour of
+   * team.view, team.manage and team.manage_superadmins, which Student Center
+   * already used for the same three decisions. One screen, one vocabulary.
+   *
+   * This narrows a staff account, deliberately: team.manage is a superadmin
+   * permission, so a staff member can still see the team but no longer adds
+   * or removes anyone. It is the one access change phase 2 makes.
+   */
   {name: "admins.self.view", app: "website",
     summary: "Read one's own role and permissions"},
-  {name: "admins.view", app: "website",
-    summary: "See the administrator team list"},
-  {name: "admins.create", app: "website",
-    summary: "Create a staff administrator account"},
-  {name: "admins.create.superadmin", app: "website",
-    summary: "Grant the superadmin role when creating an account"},
-  {name: "admins.remove", app: "website",
-    summary: "Remove a staff administrator and their sign-in account"},
-  {name: "admins.remove.superadmin", app: "website",
-    summary: "Remove an administrator who holds the superadmin role"},
 
   // ── Student Center: applicants ──────────────────────────────────────────
   {name: "applicants.view", app: "student-center",
@@ -200,13 +214,14 @@ export const PERMISSION_CATALOGUE = [
     summary: "Multi-row delete, required in addition to the per-collection " +
       "delete permission"},
 
-  // ── Student Center: team ────────────────────────────────────────────────
-  {name: "team.view", app: "student-center",
-    summary: "See the team list"},
-  {name: "team.manage", app: "student-center",
-    summary: "Add and remove staff members"},
-  {name: "team.manage_superadmins", app: "student-center",
-    summary: "Add or remove a superadmin"},
+  // ── Both apps: team and roles ───────────────────────────────────────────
+  {name: "team.view", app: "both",
+    summary: "See the team list, the roles and the audit log"},
+  {name: "team.manage", app: "both",
+    summary: "Add and remove members, change a member's roles, and create, " +
+      "edit and delete custom roles"},
+  {name: "team.manage_superadmins", app: "both",
+    summary: "Give or take away the superadmin role"},
 ] as const satisfies readonly PermissionEntry[];
 
 /** Every permission name in the catalogue. */
@@ -222,11 +237,11 @@ const PERMISSION_NAMES: ReadonlySet<string> = new Set<string>(PERMISSIONS);
  * The permissions a staff account does not hold.
  *
  * Everything else in the catalogue is available to a "staff" account in one
- * app or the other, so staff-legacy is the catalogue minus these fourteen.
+ * app or the other, so staff-legacy is the catalogue minus these twelve.
  *
- * The first five are the website's, from docs/rbac-audit.md section 5. The
- * nine below them are Student Center's, and they are newer than the audit that
- * named them: scholar-app put every single-record delete, archiving a scholar,
+ * All twelve read on Student Center except the last two, which both apps now
+ * check. Nine of them are newer than the audit that named them: scholar-app
+ * put every single-record delete, archiving a scholar,
  * the programme settings and the scoring weights behind the superadmin role
  * after this list was first written, so its own audit's section 6 table -- bulk
  * delete, clear-all and superadmin membership -- no longer describes the
@@ -241,13 +256,8 @@ const PERMISSION_NAMES: ReadonlySet<string> = new Set<string>(PERMISSIONS);
 export const SUPERADMIN_ONLY_PERMISSIONS: readonly Permission[] = [
   /*
    * In catalogue order, so that the catalogue minus staff-legacy is this list
-   * exactly. The nine from Student Center are applicants.delete,
-   * scholars.archive, scholars.delete, beneficiaries.delete,
-   * resources.delete, settings.edit, scoring.edit, scoring.recompute and
-   * team.manage.
+   * exactly.
    */
-  "admins.create.superadmin",
-  "admins.remove.superadmin",
   "applicants.delete",
   "applicants.purge",
   "scholars.archive",
