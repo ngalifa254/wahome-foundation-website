@@ -19,10 +19,19 @@ both repositories' planning documents already refer to them by those names.
 ## Phase 1 changes nothing about who may do what
 
 `superadmin` and `staff-legacy` between them describe exactly what the two
-roles that existed before could already do. Every guard on the server was the
-same test — does `admins/{uid}` exist and is its role `staff` or `superadmin` —
-so a staff account passed all of them, and `staff-legacy` therefore holds
-everything except the five powers a superadmin alone has ever had.
+roles that exist can already do. Every guard on this server was the same test —
+does `admins/{uid}` exist and is its role `staff` or `superadmin` — so a staff
+account passed all of them, and `staff-legacy` therefore holds every website
+permission except the two a superadmin alone has ever had.
+
+Student Center is the other half, and it is stricter: it put every
+single-record delete, archiving a scholar, the programme settings and the
+scoring weights behind the superadmin role, so `staff-legacy` withholds nine
+Student Center permissions as well. Those nine are newer than the audits these
+names come from. Withholding them changes nothing here — this dashboard
+enforces no Student Center permission — and it is what keeps `staff-legacy` an
+accurate statement of what a staff account may do, so that migrating an account
+onto it hands nothing back.
 
 The other four roles are **defined but assigned to nobody**. Seeding a role
 grants nothing: a role only takes effect once an `admins/{uid}` document names
@@ -32,8 +41,8 @@ it in its `roles` array, and nothing does yet.
 
 | Role id | Name | Permissions | Assigned to |
 | --- | --- | --: | --- |
-| `superadmin` | Superadmin | 67 | the three superadmin accounts |
-| `staff-legacy` | Staff (legacy) | 62 | every other existing admin |
+| `superadmin` | Superadmin | 68 | the three superadmin accounts |
+| `staff-legacy` | Staff (legacy) | 54 | every other existing admin |
 | `race-coordinator` | Race coordinator | 21 | nobody yet |
 | `finance` | Finance | 16 | nobody yet |
 | `scholarship-officer` | Scholarship officer | 16 | nobody yet |
@@ -41,10 +50,12 @@ it in its `roles` array, and nothing does yet.
 
 - **Superadmin** — every permission in both apps, including granting and
   removing the superadmin role itself.
-- **Staff (legacy)** — everything except granting or removing a superadmin,
-  clearing all applicants, and deleting records in bulk. A frozen
-  compatibility role: it exists so nobody's access changed when permissions
-  were named, not as a shape to give anyone new.
+- **Staff (legacy)** — read everything, create and edit records, confirm
+  payments, upload documents, change a status one row or many at a time, and
+  export. It grants and removes no superadmin, and in Student Center it deletes
+  nothing, archives nothing, and changes neither the programme settings nor the
+  scoring weights. A compatibility role: it exists so nobody's access changed
+  when permissions were named, not as a shape to give anyone new.
 - **Race coordinator** — the race register and its groups, plus sponsors and
   sponsorship enquiries. Confirms M-Pesa payments by hand. No donations, no
   reports, no PayPal reconciliation, no team management.
@@ -106,7 +117,7 @@ plumbing rather than a privilege.
 | `admins.remove` | ✓ | ✓ | — | — | — | — | Remove a staff administrator and their sign-in account |
 | `admins.remove.superadmin` | ✓ | — | — | — | — | — | Remove an administrator who holds the superadmin role |
 
-### Student Center (31)
+### Student Center (32)
 
 | Permission | super | staff-legacy | race | finance | scholar | viewer | Covers |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
@@ -114,32 +125,33 @@ plumbing rather than a privilege.
 | `applicants.create` | ✓ | ✓ | — | — | ✓ | — | The new-applicant wizard and its submit |
 | `applicants.edit` | ✓ | ✓ | — | — | ✓ | — | Field edits and single status changes |
 | `applicants.status` | ✓ | ✓ | — | — | ✓ | — | Status changes only, for a reviewer who may triage but not edit fields (an optional split of applicants.edit) |
-| `applicants.delete` | ✓ | ✓ | — | — | — | — | Delete one applicant |
+| `applicants.delete` | ✓ | — | — | — | — | — | Delete one applicant |
 | `applicants.purge` | ✓ | — | — | — | — | — | Clear every applicant — the most destructive action in the app |
 | `applicants.promote` | ✓ | ✓ | — | — | ✓ | — | Add a selected applicant to the scholars |
 | `scholars.view` | ✓ | ✓ | — | — | ✓ | ✓ | List, detail and the dashboard band |
 | `scholars.create` | ✓ | ✓ | — | — | ✓ | — | Create a scholar |
 | `scholars.edit` | ✓ | ✓ | — | — | ✓ | — | Field edits, programme status and activity notes |
-| `scholars.archive` | ✓ | ✓ | — | — | — | — | Archive a scholar: copies to past beneficiaries, then deletes |
-| `scholars.delete` | ✓ | ✓ | — | — | — | — | Delete one scholar |
+| `scholars.archive` | ✓ | — | — | — | — | — | Archive a scholar: copies to past beneficiaries, then deletes |
+| `scholars.delete` | ✓ | — | — | — | — | — | Delete one scholar |
 | `beneficiaries.view` | ✓ | ✓ | — | — | ✓ | ✓ | List and detail of past beneficiaries |
 | `beneficiaries.create` | ✓ | ✓ | — | — | ✓ | — | Create a past beneficiary |
 | `beneficiaries.edit` | ✓ | ✓ | — | — | ✓ | — | Edit a past beneficiary |
-| `beneficiaries.delete` | ✓ | ✓ | — | — | — | — | Delete one past beneficiary |
+| `beneficiaries.delete` | ✓ | — | — | — | — | — | Delete one past beneficiary |
 | `documents.view` | ✓ | ✓ | — | — | ✓ | ✓ | Fetch a photo, report card or document |
 | `documents.upload` | ✓ | ✓ | — | — | ✓ | — | Attach a document, report card or photo |
 | `documents.delete` | ✓ | ✓ | — | — | — | — | Detach a document and remove the stored object |
 | `resources.view` | ✓ | ✓ | — | — | ✓ | ✓ | Folders, form templates and managed files |
-| `resources.manage` | ✓ | ✓ | — | — | ✓ | — | Upload, rename and delete templates and managed files |
+| `resources.edit` | ✓ | ✓ | — | — | ✓ | — | Upload and rename templates and managed files |
+| `resources.delete` | ✓ | — | — | — | — | — | Delete a form template or a managed file, and the stored object behind it |
 | `settings.view` | ✓ | ✓ | — | — | — | ✓ | Read the Programme & scoring sheet |
-| `settings.edit` | ✓ | ✓ | — | — | — | — | Programme dates, quota and organisation details |
-| `scoring.edit` | ✓ | ✓ | — | — | — | — | Change the four scoring weights |
-| `scoring.recompute` | ✓ | ✓ | — | — | — | — | Rewrite total_score across every applicant |
+| `settings.edit` | ✓ | — | — | — | — | — | Programme dates, quota and organisation details |
+| `scoring.edit` | ✓ | — | — | — | — | — | Change the four scoring weights |
+| `scoring.recompute` | ✓ | — | — | — | — | — | Rewrite total_score across every applicant |
 | `records.export` | ✓ | ✓ | — | — | — | — | CSV of a list or a selection |
 | `records.bulk_edit` | ✓ | ✓ | — | — | — | — | Multi-row status change |
 | `records.bulk_delete` | ✓ | — | — | — | — | — | Multi-row delete, required in addition to the per-collection delete permission |
 | `team.view` | ✓ | ✓ | — | — | — | — | See the team list |
-| `team.manage` | ✓ | ✓ | — | — | — | — | Add and remove staff members |
+| `team.manage` | ✓ | — | — | — | — | — | Add and remove staff members |
 | `team.manage_superadmins` | ✓ | — | — | — | — | — | Add or remove a superadmin |
 
 ## What is actually enforced today
@@ -154,7 +166,7 @@ the call site. Not all of them are, and the gaps are deliberate:
 | `registrations.totals.view` | Nowhere | The money tiles are summed in the browser from what `listEventRegistrations` already returned. Separating them needs a server-side aggregate first. |
 | `registrations.export`, `donations.export`, `sponsors.export`, `sponsors.enquiries.export` | Nowhere | Every export is built in the browser from data already fetched. Anyone who can see a view can export it, byte for byte. Separating export from view means the list callables must stop returning the personal columns, or the export must move behind its own callable. |
 | `payments.paypal.reconcile`, for the registration recovery path | **Client only** | `captureRacePayPalOrder` is deliberately unauthenticated — a participant paying their own entry fee is never signed in — so the dashboard's recovery button is the only place it can be gated. This is the one client-side check in the dashboard that is not merely a hint, and the reason it should get an admin-only callable of its own. |
-| All 31 Student Center permissions | Nowhere yet | This repository owns the names; scholar-app does the enforcing. Until it does, they are vocabulary. |
+| All 32 Student Center permissions | Nowhere, here | This repository owns the names; scholar-app enforces them, as of its own phase 1. Nothing on this dashboard checks one. |
 
 Everywhere else, the dashboard hides what a role cannot do and the server
 refuses it anyway. The button is never the control.
@@ -261,14 +273,10 @@ move, not a name to change.
    `registrations.groups.view`.** Not asked for, but `payments.confirm` acts on
    a registration and the register is the only way to find one, so the
    permission would otherwise be unreachable. Read-only in every case.
-3. **`scholarship-officer` holds `resources.manage`.** The role is meant to
-   upload and rename templates, but `resources.manage` is Student Center's only
-   write permission for them and it carries deletion with it. The catalogue has
-   no finer split to give; that gap belongs to Student Center.
-4. **`viewer` holds `documents.view`.** It is the most sensitive read in either
+3. **`viewer` holds `documents.view`.** It is the most sensitive read in either
    app — report cards and photos — but it is also how a detail page fetches
    them, so a viewer without it sees broken records rather than fewer of them.
-5. **`viewer` does not hold `admins.view` or `team.view`.** A board member or
+4. **`viewer` does not hold `admins.view` or `team.view`.** A board member or
    auditor does not need the staff list. Both of today's roles do hold them.
-6. **`scholarship-officer` holds no `records.export`.** Not asked for, so not
+5. **`scholarship-officer` holds no `records.export`.** Not asked for, so not
    granted; add it if officers need CSVs.

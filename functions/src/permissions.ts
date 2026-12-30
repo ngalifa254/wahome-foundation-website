@@ -18,9 +18,9 @@
  * src/lib/permissions.ts, and the Firestore rules reference reads it by eye.
  * Keep it pure.
  *
- * Phase 1 changes nothing about who may do what. BUILT_IN_ROLES.staff_legacy
- * is an exact snapshot of what a "staff" account could already do in both
- * apps, and "superadmin" holds everything, exactly as it did.
+ * Phase 1 changes nothing about who may do what. BUILT_IN_ROLES["staff-legacy"]
+ * is a snapshot of what a "staff" account can do in both apps, and
+ * "superadmin" holds everything, exactly as it did.
  */
 
 /** Which admin tool a permission belongs to. */
@@ -175,8 +175,11 @@ export const PERMISSION_CATALOGUE = [
   // ── Student Center: resources ───────────────────────────────────────────
   {name: "resources.view", app: "student-center",
     summary: "Folders, form templates and managed files"},
-  {name: "resources.manage", app: "student-center",
-    summary: "Upload, rename and delete templates and managed files"},
+  {name: "resources.edit", app: "student-center",
+    summary: "Upload and rename templates and managed files"},
+  {name: "resources.delete", app: "student-center",
+    summary: "Delete a form template or a managed file, and the stored " +
+      "object behind it"},
 
   // ── Student Center: settings and scoring ────────────────────────────────
   {name: "settings.view", app: "student-center",
@@ -216,20 +219,46 @@ export const PERMISSIONS: readonly Permission[] =
 const PERMISSION_NAMES: ReadonlySet<string> = new Set<string>(PERMISSIONS);
 
 /**
- * The permissions only a superadmin has ever held.
+ * The permissions a staff account does not hold.
  *
- * Everything else in the catalogue was already available to a "staff" account
- * in one app or the other, so staff_legacy is the catalogue minus these five.
- * The website's two come from docs/rbac-audit.md section 5; Student Center's
- * three come from its own audit's section 6 table, which records bulk delete,
- * clear-all and superadmin membership as the only differences between its
- * roles.
+ * Everything else in the catalogue is available to a "staff" account in one
+ * app or the other, so staff-legacy is the catalogue minus these fourteen.
+ *
+ * The first five are the website's, from docs/rbac-audit.md section 5. The
+ * nine below them are Student Center's, and they are newer than the audit that
+ * named them: scholar-app put every single-record delete, archiving a scholar,
+ * the programme settings and the scoring weights behind the superadmin role
+ * after this list was first written, so its own audit's section 6 table -- bulk
+ * delete, clear-all and superadmin membership -- no longer describes the
+ * difference between its roles.
+ *
+ * Adding them here changes nothing about the dashboard, which enforces no
+ * Student Center permission: it makes staff-legacy an accurate statement of
+ * what a staff account may do, so that migrating an account onto it hands
+ * nothing back. Grant one of these to staff-legacy and the next account
+ * migrated quietly regains an action scholar-app refuses it.
  */
 export const SUPERADMIN_ONLY_PERMISSIONS: readonly Permission[] = [
+  /*
+   * In catalogue order, so that the catalogue minus staff-legacy is this list
+   * exactly. The nine from Student Center are applicants.delete,
+   * scholars.archive, scholars.delete, beneficiaries.delete,
+   * resources.delete, settings.edit, scoring.edit, scoring.recompute and
+   * team.manage.
+   */
   "admins.create.superadmin",
   "admins.remove.superadmin",
+  "applicants.delete",
   "applicants.purge",
+  "scholars.archive",
+  "scholars.delete",
+  "beneficiaries.delete",
+  "resources.delete",
+  "settings.edit",
+  "scoring.edit",
+  "scoring.recompute",
   "records.bulk_delete",
+  "team.manage",
   "team.manage_superadmins",
 ];
 
@@ -337,12 +366,11 @@ const SCHOLARSHIP_OFFICER_PERMISSIONS: readonly Permission[] = [
   "documents.upload",
   "resources.view",
   /*
-   * resources.manage is the only write permission Student Center has for
-   * templates and managed files, and it carries deletion with it. The role is
-   * meant to upload and rename, so it is included; the catalogue has no finer
-   * split to give, which is a gap to close in Student Center rather than here.
+   * Upload and rename, not delete. resources.manage used to carry deletion
+   * with it, which made this role impossible to express: an officer who may
+   * tidy the resource library should not be able to empty it.
    */
-  "resources.manage",
+  "resources.edit",
 ];
 
 /** Reads both apps and changes nothing. No exports. */
@@ -391,9 +419,11 @@ export const BUILT_IN_ROLES: Readonly<Record<BuiltInRoleId, RoleDefinition>> = {
   "staff-legacy": {
     name: "Staff (legacy)",
     description:
-      "Exactly what a staff account could do before permissions were named: " +
-      "everything except granting or removing a superadmin, clearing all " +
-      "applicants, and deleting records in bulk.",
+      "What a staff account can do: read everything, create and edit " +
+      "records, confirm payments, upload documents, change a status one row " +
+      "or many at a time, and export. It grants and removes no superadmin, " +
+      "and in Student Center it deletes nothing, archives nothing, and " +
+      "changes neither the programme settings nor the scoring weights.",
     permissions: PERMISSIONS.filter((name) => !SUPERADMIN_ONLY.has(name)),
     builtIn: true,
   },
