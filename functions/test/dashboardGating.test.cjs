@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {describe, it} = require("node:test");
-const {BUILT_IN_ROLES, isPermission, resolvePermissions} =
+const {BUILT_IN_ROLES, hasStudentCenterAccess, isPermission, resolvePermissions} =
   require("../lib/permissions.js");
 
 /*
@@ -161,9 +161,14 @@ describe("the dashboard's permission gates", () => {
     }
   });
 
+  /*
+   * team.view still gates it, with one condition added: an account whose rail
+   * is empty is on /admin/settings only to reach its own name and password,
+   * so Team & roles is not drawn there either.
+   */
   it("puts the whole Team & roles screen behind team.view", () => {
     assert.match(dashboard,
-      /\{may\("team\.view"\) && <TeamAndRoles currentUid=\{currentUid\} canManage=\{may\("team\.manage"\)\} canManageSuperadmins=\{may\("team\.manage_superadmins"\)\}/);
+      /\{may\("team\.view"\) && navItems\.length > 0 && <TeamAndRoles currentUid=\{currentUid\} canManage=\{may\("team\.manage"\)\} canManageSuperadmins=\{may\("team\.manage_superadmins"\)\}/);
   });
 
   it("keeps the old Add user form and its callables gone", () => {
@@ -232,5 +237,116 @@ describe("what each role sees on the rail", () => {
         `a viewer holds ${permission}, so the dashboard would offer them a ` +
         "control that changes something");
     }
+  });
+});
+
+/*
+ * Where an account with an empty rail is sent, and who is offered the link.
+ *
+ * Source-contract checks like the rest of this file: there is no renderer
+ * here, so what is pinned is the condition in the source and the role table
+ * behind it. The condition is the whole feature — delete it and a scholarship
+ * officer is back on an empty dashboard.
+ */
+describe("Student Center, from the website dashboard", () => {
+  /** The same rail the dashboard builds, for a role on its own. */
+  const railIsEmpty = (roleId) => {
+    const granted = resolvePermissions({roles: [roleId]});
+    return ![
+      "registrations.view",
+      "sponsors.view",
+      "sponsors.enquiries.view",
+      "donations.view",
+      "reports.donations.view",
+    ].some((permission) => granted.has(permission));
+  };
+  const reaches = (roleId) =>
+    hasStudentCenterAccess(BUILT_IN_ROLES[roleId].permissions);
+
+  it("asks the shared helper rather than listing permissions again", () => {
+    assert.match(
+      dashboard,
+      /import \{hasStudentCenterAccess\} from "\.\.\/\.\.\/functions\/src\/permissions"/,
+      "the dashboard must use the catalogue helper, not its own list",
+    );
+    assert.equal(
+      /applicants\.view|scholars\.view|beneficiaries\.view|resources\.view/
+        .test(dashboard),
+      false,
+      "a Student Center permission is named in the dashboard by hand",
+    );
+  });
+
+  it("draws the link only for an account that reaches a list", () => {
+    assert.match(
+      dashboard,
+      /\{reachesStudentCenter && <li>[\s\S]{0,200}?\/admin\/scholarships/,
+      "the Student Center link is not behind reachesStudentCenter",
+    );
+  });
+
+  it("redirects an empty rail there, and replaces rather than pushes", () => {
+    assert.match(dashboard, /window\.location\.replace\("\/admin\/scholarships"\)/);
+    assert.match(dashboard, /if \(!hasStudentCenterAccess\(permissions\)\) return;/);
+    assert.match(dashboard, /if \(navItems\.length > 0\) return;/);
+  });
+
+  it("never redirects before the server has answered", () => {
+    assert.match(
+      dashboard,
+      /if \(isCheckingUserAccess \|\| permissions === null\) return;/,
+      "an unknown permission set must not move anybody",
+    );
+  });
+
+  // \r?\n because this file is checked out with CRLF on Windows.
+  it("leaves Settings alone, so /admin/settings keeps working", () => {
+    assert.match(dashboard, /if \(activeView === "settings"\) return;\r?\n\s*if \(navItems\.length > 0\) return;/);
+  });
+
+  it("stops the registrations spinner for an account that cannot read them", () => {
+    assert.match(
+      dashboard,
+      /if \(!may\("registrations\.view"\)\) setIsLoadingRegistrations\(false\);/,
+    );
+  });
+
+  /*
+   * The table from the brief. Superadmin and staff keep the link and are
+   * never redirected, because their rail is full. Scholarship officer is the
+   * one role that is both empty here and at home there.
+   */
+  const expected = {
+    "superadmin": {rail: false, link: true},
+    "staff-legacy": {rail: false, link: true},
+    "race-coordinator": {rail: false, link: false},
+    "finance": {rail: false, link: false},
+    "scholarship-officer": {rail: true, link: true},
+    "viewer": {rail: false, link: true},
+  };
+
+  for (const [roleId, want] of Object.entries(expected)) {
+    it(`${roleId}: rail ${want.rail ? "empty" : "has items"}, link ${want.link ? "shown" : "hidden"}`, () => {
+      assert.equal(railIsEmpty(roleId), want.rail);
+      assert.equal(reaches(roleId), want.link);
+    });
+  }
+
+  it("redirects exactly the roles that are empty here and welcome there", () => {
+    const redirected = Object.keys(expected)
+      .filter((roleId) => railIsEmpty(roleId) && reaches(roleId));
+    assert.deepEqual(redirected, ["scholarship-officer"]);
+  });
+
+  /*
+   * The pair that would strand somebody: an empty rail and no Student Center
+   * either. Nobody built in is in that position, and if a custom role ever
+   * is, the redirect stands aside and the dashboard's own message explains.
+   */
+  it("strands nobody: an empty rail with no Student Center keeps the message", () => {
+    const stranded = Object.keys(expected)
+      .filter((roleId) => railIsEmpty(roleId) && !reaches(roleId));
+    assert.deepEqual(stranded, []);
+    assert.match(dashboard, /This account has no dashboard views\./);
   });
 });

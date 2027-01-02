@@ -276,8 +276,25 @@ const ADMIN_PATH_ALIASES = new Set([
   ADMIN_ROUTE,
 ]);
 
+/*
+ * Settings has a path of its own, because for some accounts it is the only
+ * page of this dashboard they can open. A scholarship officer reaches no list
+ * here and is sent to Student Center on sight, so without an address that
+ * survives that redirect there would be nowhere for them to change their own
+ * name or password. Firebase Hosting already serves it: the catch-all rewrite
+ * in firebase.json hands every unmatched path to index.html.
+ */
+const ADMIN_SETTINGS_ROUTE = "/admin/settings";
+
+const normaliseAdminPathname = (pathname: string): string =>
+  pathname.toLowerCase().replace(/\/+$/, "");
+
+const isAdminSettingsPathname = (pathname: string): boolean =>
+  normaliseAdminPathname(pathname) === ADMIN_SETTINGS_ROUTE;
+
 const isAdminPathname = (pathname: string): boolean =>
-  ADMIN_PATH_ALIASES.has(pathname.toLowerCase().replace(/\/+$/, ""));
+  ADMIN_PATH_ALIASES.has(normaliseAdminPathname(pathname)) ||
+  isAdminSettingsPathname(pathname);
 
 // ─── Shared primitives ────────────────────────────────────────────────────────
 
@@ -2709,6 +2726,9 @@ export default function App() {
   useEffect(() => {
     if (!isAdminRoute) return;
     if (window.location.pathname === ADMIN_ROUTE) return;
+    // Settings is a destination, not an alias: tidying it to /admin/registrations
+    // would throw away the one address some accounts can use.
+    if (isAdminSettingsPathname(window.location.pathname)) return;
     const { search, hash } = window.location;
     window.history.replaceState(null, "", `${ADMIN_ROUTE}${search}${hash}`);
   }, [isAdminRoute]);
@@ -2725,7 +2745,12 @@ export default function App() {
     if (adminAccess === "signed-out") {
       return <AdminLoginForm accessError={accessError} onAttempt={() => setAccessError(null)} />;
     }
-    return <EventRegistrationsDashboard onSignOut={signOutAdmin} />;
+    return (
+      <EventRegistrationsDashboard
+        onSignOut={signOutAdmin}
+        initialView={isAdminSettingsPathname(window.location.pathname) ? "settings" : undefined}
+      />
+    );
   }
 
   // 2. WEBSITE ROUTING CONTROLLERS

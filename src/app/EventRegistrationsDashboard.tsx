@@ -8,6 +8,7 @@ import {Pagination, paginateRows, type AdminPageSize} from "./components/admin/P
 import {useConfirm, type ConfirmRequest} from "./components/admin/ConfirmDialog";
 import {TeamAndRoles} from "./components/admin/TeamAndRoles";
 import {findGroupsSharingATotal, summariseRaceMoney} from "../../functions/src/raceRegisterTotals";
+import {hasStudentCenterAccess} from "../../functions/src/permissions";
 import {canConfirmGroupByHand, groupFilterOptions, groupStatusCounts, groupStatusLabel, groupsAwaitingPayment, matchesGroupFilter, matchesGroupSearch, matchesRegistrationSearch, sortGroupsPendingFirst} from "../../functions/src/raceRegisterFilters";
 import {groupDiscountPercent} from "../lib/racePricing";
 import PasswordInput from "./components/PasswordInput";
@@ -364,9 +365,9 @@ function accountInitialsFor(displayName: string | null | undefined, email: strin
   return (local.slice(0, 2) || "?").toUpperCase();
 }
 
-export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: () => Promise<void> }) {
-  const [activeView, setActiveView] = useState<DashboardView>("registrations");
-  const previousViewRef = useRef<DashboardView>("registrations");
+export default function EventRegistrationsDashboard({ onSignOut, initialView }: { onSignOut: () => Promise<void>; initialView?: DashboardView }) {
+  const [activeView, setActiveView] = useState<DashboardView>(initialView ?? "registrations");
+  const previousViewRef = useRef<DashboardView>(initialView ?? "registrations");
   const [signOutError, setSignOutError] = useState("");
 
   useAdminTheme();
@@ -472,6 +473,17 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   /** The rail items this account may open. */
   const navItems = useMemo(
     () => NAV_ITEMS.filter((item) => may(item.permission)), [may]);
+  /*
+   * Whether Student Center has anything to show this account, from the shared
+   * catalogue helper rather than a list kept here by hand. A null permission
+   * set is "the server did not say" — the same unknown may() treats as yes —
+   * so the link is offered and Student Center decides, exactly as every other
+   * control on this screen does.
+   */
+  const reachesStudentCenter = useMemo(
+    () => permissions === null || hasStudentCenterAccess(permissions),
+    [permissions],
+  );
   const [accountRole, setAccountRole] = useState<"staff" | "superadmin" | null>(null);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -915,6 +927,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
    */
   useEffect(() => {
     if (isCheckingUserAccess) return;
+    /*
+     * A list this account may not read is not loading, it is never going to
+     * load. Saying so is what stops "Loading registrations…" sitting there
+     * for the rest of the session in front of somebody who holds no
+     * registrations.view — the spinner was waiting on a call that the line
+     * below had already decided not to make.
+     */
+    if (!may("registrations.view")) setIsLoadingRegistrations(false);
     if (may("registrations.view")) void loadRegistrations();
     if (may("registrations.groups.view")) void loadGroups();
     if (may("sponsors.view")) void loadSponsors();
@@ -1823,6 +1843,35 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
   }, [activeView, navItems]);
 
   /*
+   * An account with no rail items at all, sent where its work actually is.
+   *
+   * A scholarship officer holds nothing on this dashboard, and used to land
+   * on "This account has no dashboard views" above a registrations list that
+   * never stopped loading, because the load was never started. Student Center
+   * is the app they belong in, so they go straight there.
+   *
+   * Four conditions, and all four matter. The answer must have arrived, or an
+   * administrator with a slow connection would be thrown off their own
+   * dashboard. There must be genuinely nothing here. Student Center must have
+   * a list for them, or the redirect bounces them back to this same empty
+   * screen. And Settings is exempt, because it is the only page of this app
+   * such an account can open and /admin/settings has to keep working.
+   *
+   * replace(), not assign(), so Back returns to wherever they came from
+   * rather than to a dashboard that immediately forwards them again.
+   */
+  const hasLeftForStudentCenter = useRef(false);
+  useEffect(() => {
+    if (hasLeftForStudentCenter.current) return;
+    if (isCheckingUserAccess || permissions === null) return;
+    if (activeView === "settings") return;
+    if (navItems.length > 0) return;
+    if (!hasStudentCenterAccess(permissions)) return;
+    hasLeftForStudentCenter.current = true;
+    window.location.replace("/admin/scholarships");
+  }, [isCheckingUserAccess, permissions, activeView, navItems]);
+
+  /*
    * Every export is built in the browser out of rows the list callable already
    * returned, so the button is the only gate there is: see
    * docs/rbac-permissions.md, "What is actually enforced today". Hiding it is
@@ -1930,13 +1979,26 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
                 );
               })}
             </ul>
-            <ul className="space-y-1">
-              <li>
+            {/*
+              * The two ways out of this dashboard, at the foot of the rail
+              * where Student Center keeps its own, rather than sitting under
+              * the menu as though they were a sixth and seventh view.
+              * mt-auto does the pushing, so they stay at the bottom whether
+              * the menu above has five items or none, and the hairline
+              * separates them from it.
+              */}
+            <ul className="mt-auto space-y-1 border-t border-border pt-3">
+              {/*
+                * Only for an account with a Student Center list to land on. A
+                * race coordinator or finance account holds none, and the link
+                * would have taken them somewhere that refused them.
+                */}
+              {reachesStudentCenter && <li>
                 <a href="/admin/scholarships" title="Student Center" aria-label="Student Center" className={`${SIDEBAR_ITEM_CLASS} text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-foreground`}>
                   <GraduationCap aria-hidden="true" className="relative h-[18px] w-[18px] shrink-0" />
                   <span className="relative hidden lg:inline">Student Center</span>
                 </a>
-              </li>
+              </li>}
               <li>
                 <a href="/" title="Return to website" aria-label="Return to website" className={`${SIDEBAR_ITEM_CLASS} text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-foreground`}>
                   <ArrowLeft aria-hidden="true" className="relative h-[18px] w-[18px] shrink-0" />
@@ -1988,7 +2050,7 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
           )}
         </div>
         {activeView === "settings" && <section aria-label="Settings" className="admin-list-view">
-          <section aria-labelledby="settings-account-heading" className="admin-settings-section"><h3 id="settings-account-heading" className="admin-section-title">Manage account</h3><dl className="admin-detail-grid"><div><dt className="text-xs font-medium text-muted-foreground">Name</dt><dd className="mt-1 text-foreground">{auth?.currentUser?.displayName || "—"}</dd></div><div><dt className="text-xs font-medium text-muted-foreground">Email</dt><dd className="mt-1 break-all text-foreground">{auth?.currentUser?.email || "—"}</dd></div><div><dt className="text-xs font-medium text-muted-foreground">Role</dt><dd className="mt-1 text-foreground">{isCheckingUserAccess ? "Checking…" : accountRole === "superadmin" ? "Superadmin" : accountRole === "staff" ? "Staff" : "—"}</dd></div></dl>
+          <section aria-labelledby="settings-account-heading" className="admin-settings-section"><h3 id="settings-account-heading" className="admin-section-title">Your account</h3><dl className="admin-detail-grid"><div><dt className="text-xs font-medium text-muted-foreground">Name</dt><dd className="mt-1 text-foreground">{auth?.currentUser?.displayName || "—"}</dd></div><div><dt className="text-xs font-medium text-muted-foreground">Email</dt><dd className="mt-1 break-all text-foreground">{auth?.currentUser?.email || "—"}</dd></div><div><dt className="text-xs font-medium text-muted-foreground">Role</dt><dd className="mt-1 text-foreground">{isCheckingUserAccess ? "Checking…" : accountRole === "superadmin" ? "Superadmin" : accountRole === "staff" ? "Staff" : "—"}</dd></div></dl>
             {!isChangePasswordOpen && <button type="button" onClick={() => { resetChangePasswordForm(); setPasswordMessage(""); setIsChangePasswordOpen(true); }} className="admin-primary-button mt-4">Change password</button>}
             {passwordMessage && <p role="status" className="mt-3 text-sm text-foreground">{passwordMessage}</p>}
             {isChangePasswordOpen && <form onSubmit={(event) => void handleChangePassword(event)} className="admin-form mt-4 grid grid-cols-1 items-end gap-3 md:grid-cols-4" aria-labelledby="change-password-heading">
@@ -2006,8 +2068,14 @@ export default function EventRegistrationsDashboard({ onSignOut }: { onSignOut: 
             * Shown only with team.view, and it decides for itself which of
             * its own controls to draw from team.manage and
             * team.manage_superadmins. The server checks all three again.
+            *
+            * Not for an account with no rail items. For them /admin/settings
+            * is a one-purpose page — their own name and password — reached
+            * because this dashboard has nothing else to offer them, and a
+            * team-management panel on it would be the whole of a screen they
+            * were sent to by way of apology.
             */}
-          {may("team.view") && <TeamAndRoles currentUid={currentUid} canManage={may("team.manage")} canManageSuperadmins={may("team.manage_superadmins")} confirm={confirm} />}
+          {may("team.view") && navItems.length > 0 && <TeamAndRoles currentUid={currentUid} canManage={may("team.manage")} canManageSuperadmins={may("team.manage_superadmins")} confirm={confirm} />}
         </section>}
         {/*
           * No rail items and not in Settings: a role that reaches none of the
