@@ -224,8 +224,10 @@ describe("the compact team list", () => {
       assert.ok(flat.includes(`<th>${heading}</th>`) ||
         flat.includes(`>${heading}</th>`), `the ${heading} column is gone`);
     }
-    assert.match(flat, /Edit roles <\/button>|Edit roles<\/button>/);
-    assert.match(flat, /Remove <\/button>|"Remove"\}/);
+    // Both actions are still offered; they live in the ⋯ menu now, which
+    // "the row actions menu" below covers.
+    assert.match(flat, /"Close roles editor" : "Edit roles"/);
+    assert.match(flat, /: "Remove"\}/);
   });
 
   it("marks an unmigrated account beside the role, not under it", () => {
@@ -288,5 +290,187 @@ describe("the compact team list", () => {
       false,
       "an error is on a timer, so it can disappear before it is read",
     );
+  });
+});
+
+/*
+ * The row actions, behind one ⋯ trigger.
+ *
+ * The dashboard's own lists have had this menu all along; the team list was
+ * the one screen still spelling its actions out as two buttons in a 56px
+ * column. These assertions hold it to the same shape as Sponsor enquiries,
+ * which is the screen it sits next to.
+ */
+describe("the team row's ⋯ menu", () => {
+  const flat = screen.replace(/\s+/g, " ");
+  const dashboard = read("..", "src", "app", "EventRegistrationsDashboard.tsx");
+
+  it("is the same trigger as the dashboard's lists", () => {
+    const trigger = "inline-grid h-8 w-8 place-items-center rounded-md " +
+      "text-muted-foreground transition-colors hover:bg-muted " +
+      "hover:text-foreground";
+    assert.ok(flat.includes(trigger), "the ⋯ trigger is styled its own way");
+    assert.ok(
+      dashboard.replace(/\s+/g, " ").includes(trigger),
+      "the dashboard's trigger has changed, so these two no longer match",
+    );
+    assert.match(flat, /<MoreHorizontal className="h-4 w-4" aria-hidden="true" \/>/);
+  });
+
+  it("is the same menu panel as the dashboard's lists", () => {
+    const panel = "min-w-[8rem] rounded-md border border-border bg-card " +
+      "p-1 text-foreground shadow-md";
+    assert.ok(flat.includes(panel), "the menu panel is styled its own way");
+    assert.ok(
+      dashboard.replace(/\s+/g, " ").includes(panel),
+      "the dashboard's panel has changed, so these two no longer match",
+    );
+  });
+
+  it("names the member it acts on", () => {
+    assert.match(
+      flat,
+      /aria-label=\{`Actions for \$\{member\.displayName \|\| member\.email\}`\}/,
+    );
+  });
+
+  it("still opens the inline editor, and still says so to a screen reader", () => {
+    assert.match(flat, /onSelect=\{\(\) => isOpen \? setEditing\(null\) : startEditing\(member\)\}/);
+    assert.match(flat, /aria-controls=\{isOpen \? `edit-roles-\$\{member\.id\}` : undefined\}/);
+  });
+
+  /*
+   * Disabled rather than absent: a Remove that vanishes for the last
+   * superadmin looks like a list that forgot the action, and the reason is
+   * the whole point of showing it.
+   */
+  it("shows a blocked Remove disabled, with a short reason", () => {
+    assert.match(flat, /disabled=\{cannotRemove !== "" \|\| busyMember === member\.id\}/);
+    assert.match(flat, /\{removalBlockerShort\(member\)\}/);
+    assert.match(flat, /className="admin-menu-item-note"/);
+    for (const reason of [
+      "Not allowed",
+      "Your own account",
+      "Superadmins only",
+      "The last superadmin",
+    ]) {
+      assert.ok(
+        flat.includes(`return "${reason}"`),
+        `the short reason "${reason}" is gone`,
+      );
+    }
+  });
+
+  /*
+   * Each short reason answers a branch of the sentence-length blocker it
+   * stands in for, so the two cannot drift into disagreeing about whether a
+   * member may be removed at all.
+   */
+  it("keeps a short reason for every long one", () => {
+    const branches = (body) => (body.match(/return "/g) || []).length;
+    const longBody = /const removalBlocker = \(member: TeamMember\): string => \{([\s\S]*?)\n  \};/
+      .exec(screen);
+    const shortBody = /const removalBlockerShort = \(member: TeamMember\): string => \{([\s\S]*?)\n  \};/
+      .exec(screen);
+    assert.ok(longBody && shortBody, "one of the two blockers is gone");
+    assert.equal(branches(shortBody[1]), branches(longBody[1]));
+  });
+
+  it("does not let a menu click reach the row", () => {
+    assert.match(flat, /onClick=\{\(event\) => event\.stopPropagation\(\)\}/);
+  });
+});
+
+/*
+ * The two compactness rules that live in CSS rather than in the markup.
+ */
+describe("the team list's measurements", () => {
+  const css = read("..", "src", "app", "components", "admin", "TeamAndRoles.css");
+  const flatCss = css.replace(/\s+/g, " ");
+  const flat = screen.replace(/\s+/g, " ");
+
+  it("sets the row height outright, at 48px", () => {
+    assert.match(flatCss, /\.admin-data-table\.admin-team-table td \{ height: 48px;/);
+  });
+
+  /*
+   * A bare .admin-team-table td ties with .admin-data-table td, so which one
+   * won came down to stylesheet order. Both rules name both classes.
+   */
+  it("outranks the shared table rule rather than tying with it", () => {
+    // Comments stripped first: this file's own prose explains the tie it is
+    // avoiding, and names the selector to do it.
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.equal(
+      /(^|[^.\w])\.admin-team-table td/.test(rules),
+      false,
+      "a team-table cell rule is back to tying with the shared one",
+    );
+  });
+
+  it("lets an expanded editor be taller than a row", () => {
+    assert.match(
+      flatCss,
+      /\.admin-data-table\.admin-team-table \.admin-team-subrow > td \{ height: auto;/,
+    );
+  });
+
+  it("truncates a long email, with the whole of it on hover", () => {
+    assert.match(flat, /<span className="admin-cell-truncate" title=\{member\.email\}>/);
+    const shared = read("..", "src", "app", "AdminReportsView.css");
+    assert.match(shared, /\.admin-cell-truncate \{[^}]*text-overflow: ellipsis/);
+  });
+});
+
+/*
+ * "N permissions" under every role name, in both editors.
+ *
+ * One helper draws the checkbox list for "Add a team member" and for the
+ * inline editor, so this is asserted once.
+ */
+describe("the role checkboxes", () => {
+  const flat = screen.replace(/\s+/g, " ");
+
+  it("no longer counts the permissions behind each role", () => {
+    assert.equal(
+      /role\.permissions\.length/.test(screen),
+      false,
+      "the permission count is back under the role names",
+    );
+    assert.equal(
+      /"permission" : "permissions"|permissions"\}/.test(flat),
+      false,
+      "the permission count's wording is still being rendered",
+    );
+  });
+
+  /*
+   * The note element is display:block, so rendering an empty one would leave
+   * exactly the gap the count used to fill.
+   */
+  it("leaves no gap where the count was", () => {
+    assert.match(
+      flat,
+      /\{blocker && \( <span className="admin-role-choice-note">\{blocker\}<\/span> \)\}/,
+    );
+  });
+
+  it("still says why a role cannot be given", () => {
+    assert.match(screen, /const blocker = roleChoiceBlocker\(role\.id\);/);
+    assert.match(
+      screen,
+      /"Only someone who can manage superadmins may grant this role\."/,
+    );
+  });
+
+  it("is still the one helper both editors use", () => {
+    assert.match(screen, /const renderRoleChoices = \(/);
+    assert.match(screen, /\{renderRoleChoices\(newRoles, setNewRoles, "new-member"\)\}/);
+    assert.match(
+      screen,
+      /\{renderRoleChoices\(editRoles, setEditRoles, `edit-member-\$\{member\.id\}`\)\}/,
+    );
+    const calls = [...screen.matchAll(/renderRoleChoices\(/g)];
+    assert.equal(calls.length, 2, "a third caller would need its own check");
   });
 });

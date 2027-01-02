@@ -59,9 +59,6 @@
 .admin-audit-summary { margin: 4px 0 0; max-width: 80ch; color: var(--foreground); font-size: 14px; }
 .admin-audit-detail { margin: 2px 0 0; color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
 
-/* Two buttons in a table's action cell, without them wrapping mid-word. */
-.admin-row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
-
 @media (max-width: 560px) {
   .admin-permission-groups, .admin-role-choices { grid-template-columns: minmax(0, 1fr); }
   .admin-role-meta { margin-left: 0; }
@@ -72,17 +69,46 @@
  *
  * The shared table pads a cell 12px top and bottom for rows that carry a
  * name over a secondary line. Every cell here holds a single line, so the
- * padding comes down and the row reads as one entry rather than a card.
+ * height is set outright instead, the way the shared thead sets 40px: padding
+ * alone leaves the row as tall as whatever line-height the cell inherits.
+ *
+ * Both selectors name .admin-data-table as well as .admin-team-table. A bare
+ * .admin-team-table td ties with .admin-data-table td on specificity, which
+ * left the winner down to which stylesheet the bundler happened to put last -
+ * true by luck rather than by rule, and the reason these rows were still
+ * 12px-padded. Naming both wins outright, whatever the order.
  */
-.admin-team-table td { padding-top: 8px; padding-bottom: 8px; white-space: nowrap; }
-.admin-team-table .admin-row-actions { gap: 8px; }
+.admin-data-table.admin-team-table td {
+  height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+  white-space: nowrap;
+}
 
 /*
  * The editor and the confirmation, in their own rows beneath the member.
  * No bottom rule: the row above owns the separation, and a second line under
  * an expanded editor would read as a divider between it and its own member.
+ * height:auto undoes the 48px above, which would otherwise floor an editor.
  */
-.admin-team-subrow > td { padding: 0 16px; border-bottom: 0; white-space: normal; }
+.admin-data-table.admin-team-table .admin-team-subrow > td {
+  height: auto;
+  padding: 0 16px;
+  border-bottom: 0;
+  white-space: normal;
+}
+
+/*
+ * Why a menu action is disabled, under the action it belongs to.
+ *
+ * The item is a flex row, so the note needs a full basis to take its own line
+ * rather than sitting beside the word and widening the panel.
+ */
+.admin-menu-item-note {
+  flex: 0 0 100%;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
 .admin-inline-editor { padding: 14px 0 18px; }
 
 /*

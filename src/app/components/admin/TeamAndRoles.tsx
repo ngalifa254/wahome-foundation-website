@@ -1,7 +1,14 @@
 import React, {useCallback, useEffect, useMemo, useState} from "react";
 import {sendPasswordResetEmail} from "firebase/auth";
-import {UserMinus, UserPlus, X} from "lucide-react";
+import {MoreHorizontal, UserPlus, X} from "lucide-react";
 import {auth} from "../../../lib/adminAuth";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import {RolesTab} from "./RolesTab";
 import {AuditLogTab} from "./AuditLogTab";
 import {
@@ -55,6 +62,16 @@ type TeamTab = "team" | "roles" | "audit";
  * deleted, so turning this on does not need them written again.
  */
 const SHOW_ROLES_AND_AUDIT_TABS = false;
+
+/*
+ * The same row-menu item as the dashboard's lists, copied rather than shared
+ * because it is one string and the dashboard holds its own copy at module
+ * scope: see menuItemClass in EventRegistrationsDashboard.tsx. A disabled item
+ * stays readable at half opacity, which is what carries the reason next to it.
+ */
+const menuItemClass =
+  "cursor-pointer flex-wrap rounded-sm px-2 py-1.5 text-sm outline-none " +
+  "focus:bg-muted data-[disabled]:opacity-50";
 
 const ALL_TABS: Array<{id: TeamTab; label: string}> = [
   {id: "team", label: "Team"},
@@ -385,6 +402,33 @@ export function TeamAndRoles({
     return "";
   };
 
+  /** The same reason as roleEditBlocker, short enough for a menu. */
+  const roleEditBlockerShort = (member: TeamMember): string => {
+    if (!canManage) return "Not allowed";
+    if (member.role === "superadmin" && !canManageSuperadmins) {
+      return "Superadmins only";
+    }
+    return "";
+  };
+
+  /*
+   * The same reason as removalBlocker, short enough for a menu.
+   *
+   * removalBlocker writes a sentence, which belonged on a button's tooltip
+   * where there was room for one. In the menu the reason sits beside the word
+   * "Remove" in an 8rem-wide panel, so it has to be a phrase. The two are kept
+   * in step by testing them against the same member, not by sharing a string.
+   */
+  const removalBlockerShort = (member: TeamMember): string => {
+    if (!canManage) return "Not allowed";
+    if (member.id === currentUid) return "Your own account";
+    if (member.role === "superadmin") {
+      if (!canManageSuperadmins) return "Superadmins only";
+      if (superadminUids.length <= 1) return "The last superadmin";
+    }
+    return "";
+  };
+
   /** The roles a checkbox list may offer, with a reason for any it may not. */
   const roleChoiceBlocker = (roleId: string): string =>
     roleId === "superadmin" && !canManageSuperadmins ?
@@ -414,13 +458,22 @@ export function TeamAndRoles({
                   onChange(next);
                 }}
               />
+              {/*
+                * The role's name, and nothing else unless it cannot be
+                * given.
+                *
+                * "N permissions" counted something nobody chooses a role by -
+                * a role is picked by what it is called, and the count only
+                * said how long a list it would have been. The note element is
+                * rendered only when there is a reason to show, because it is
+                * display:block and an empty one still takes a line's height,
+                * which is the gap this is meant not to leave.
+                */}
               <span>
                 {role.name}
-                <span className="admin-role-choice-note">
-                  {role.permissions.length}{" "}
-                  {role.permissions.length === 1 ? "permission" : "permissions"}
-                  {blocker && ` · ${blocker}`}
-                </span>
+                {blocker && (
+                  <span className="admin-role-choice-note">{blocker}</span>
+                )}
               </span>
             </label>
           </li>
@@ -654,30 +707,65 @@ export function TeamAndRoles({
                         <td className="admin-col-md nowrap">
                           {formatLastSignIn(member.lastSignInAt)}
                         </td>
-                        <td className="admin-col-actions text-right">
-                          <div className="admin-row-actions">
-                            <button
-                              type="button"
-                              className="admin-quiet-button"
-                              onClick={() => isOpen ? setEditing(null) : startEditing(member)}
-                              disabled={cannotEdit !== "" || busyMember === member.id}
-                              title={cannotEdit || undefined}
-                              aria-expanded={isOpen}
-                              aria-controls={isOpen ? `edit-roles-${member.id}` : undefined}
+                        {/*
+                          * One ⋯ trigger, the same as the one on Sponsor
+                          * enquiries and the other dashboard lists.
+                          *
+                          * Two full-width buttons could not fit the 56px
+                          * action column, so they widened the row and wrapped;
+                          * a single 32px trigger is what the column was sized
+                          * for. stopPropagation is here because this cell's
+                          * controls belong to the member, not to the row: no
+                          * handler sits on the <tr> today, and this is what
+                          * keeps that true if one is ever added.
+                          */}
+                        <td
+                          className="admin-col-actions text-right"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${member.displayName || member.email}`}
+                                aria-expanded={isOpen ? true : undefined}
+                                aria-controls={isOpen ? `edit-roles-${member.id}` : undefined}
+                                className="inline-grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              >
+                                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="min-w-[8rem] rounded-md border border-border bg-card p-1 text-foreground shadow-md"
                             >
-                              Edit roles
-                            </button>
-                            <button
-                              type="button"
-                              className="admin-quiet-button inline-flex items-center gap-1.5"
-                              onClick={() => void handleRemove(member)}
-                              disabled={cannotRemove !== "" || busyMember === member.id}
-                              title={cannotRemove || undefined}
-                            >
-                              <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
-                              {busyMember === member.id ? "Working…" : "Remove"}
-                            </button>
-                          </div>
+                              <DropdownMenuItem
+                                className={menuItemClass}
+                                disabled={cannotEdit !== "" || busyMember === member.id}
+                                onSelect={() => isOpen ? setEditing(null) : startEditing(member)}
+                              >
+                                {isOpen ? "Close roles editor" : "Edit roles"}
+                                {cannotEdit !== "" && (
+                                  <span className="admin-menu-item-note">
+                                    {roleEditBlockerShort(member)}
+                                  </span>
+                                )}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator className="-mx-1 my-1 h-px bg-border" />
+                              <DropdownMenuItem
+                                className={`${menuItemClass} text-destructive`}
+                                disabled={cannotRemove !== "" || busyMember === member.id}
+                                onSelect={() => void handleRemove(member)}
+                              >
+                                {busyMember === member.id ? "Working…" : "Remove"}
+                                {cannotRemove !== "" && (
+                                  <span className="admin-menu-item-note">
+                                    {removalBlockerShort(member)}
+                                  </span>
+                                )}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </td>
                       </tr>
                       {/*
