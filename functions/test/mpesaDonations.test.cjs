@@ -24,6 +24,28 @@ describe("M-Pesa donation input", () => {
     }
   });
 
+  /*
+   * M-Pesa is a Kenyan service and this number is the one the STK prompt is
+   * sent to, so it stays Kenyan-only even though race registration now takes
+   * an international contact number. The two rules are deliberately
+   * different, and this pins the difference.
+   */
+  it("refuses a foreign number even though race registration accepts one", () => {
+    for (const phone of [
+      "+447700900123",  // UK
+      "+44 7700 900123",
+      "+14155552671",   // US
+      "+256700123456",  // Uganda
+      "+27821234567",   // South Africa
+    ]) {
+      assert.throws(
+        () => normalizeKenyanPhone(phone),
+        MpesaDonationError,
+        `${phone} must not reach an STK push`,
+      );
+    }
+  });
+
   it("normalises 07XX, 01XX, 2547XX and +2547XX to 2547XXXXXXXX", () => {
     for (const phone of ["0712345678", "0112345678", "254712345678", "+254712345678", "+254 712 345 678", "0712 345 678", "(0712) 345-678"]) {
       const expected = phone.startsWith("01") ? "254112345678" : "254712345678";

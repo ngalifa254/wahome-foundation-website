@@ -157,6 +157,24 @@ function toRaceCategoryCode(category: Category): "21k" | "10k" | "5k" | "childre
   return "children_fun_run";
 }
 
+/**
+ * Whether a contact number is a valid number from outside Kenya.
+ *
+ * Read off the stored form rather than the typing: every Kenyan shape
+ * normalises to +254…, so anything else that validates is foreign. A number
+ * that does not validate at all is not foreign, it is half-typed, and this
+ * returns false for it so no warning appears while someone is still typing.
+ * @param {string} value The contact number as typed.
+ * @return {boolean} True only for a valid non-Kenyan number.
+ */
+function isForeignContactNumber(value: string): boolean {
+  try {
+    return !normalizePhoneNumber(value).startsWith("+254");
+  } catch {
+    return false;
+  }
+}
+
 declare global {
   interface Window {
     turnstile?: {
@@ -308,8 +326,11 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
      */
     try {
       normalizePhoneNumber(formData.phone);
-    } catch {
-      setError(PHONE_MESSAGE);
+    } catch (phoneError) {
+      // The validator's own words, not a generic stand-in: a number with no
+      // country code is told to add one, which is the only thing that will
+      // fix it. Falling back to PHONE_MESSAGE keeps a non-Error throw safe.
+      setError(phoneError instanceof Error ? phoneError.message : PHONE_MESSAGE);
       return;
     }
     setLoading(true);
@@ -403,6 +424,11 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
    * same code the server charges with, so what is shown here and what PayPal
    * takes cannot disagree. Rows with no tier yet are simply not counted.
    */
+  // Whichever number this registration would be reached on: the group's
+  // contact, or the individual runner's own.
+  const foreignContactNumber = isForeignContactNumber(
+    mode === "group" ? groupData.contactPhone : formData.phone,
+  );
   const groupCurrency: GroupCurrency = paymentMethod === "paypal" ? "USD" : "KES";
   const groupSummary = summariseGroup(participantRows.map((row) => row.tier), groupCurrency);
   const groupHasMinor = participantRows.some(
@@ -436,17 +462,22 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
      * every bad row is reported at once rather than one per submission.
      */
     const phoneFaults: GroupFieldError[] = [];
+    // Each row carries the validator's own message, so a contact abroad is
+    // asked for a country code while a mistyped Kenyan number still gets the
+    // Kenyan examples.
+    const phoneFault = (error: unknown) =>
+      error instanceof Error ? error.message : PHONE_MESSAGE;
     try {
       normalizePhoneNumber(groupData.contactPhone);
-    } catch {
-      phoneFaults.push({index: null, field: "contactPhone", message: PHONE_MESSAGE});
+    } catch (error) {
+      phoneFaults.push({index: null, field: "contactPhone", message: phoneFault(error)});
     }
     participantRows.forEach((row, index) => {
       if (row.phone.trim() === "") return;
       try {
         normalizePhoneNumber(row.phone);
-      } catch {
-        phoneFaults.push({index, field: "contactPhone", message: PHONE_MESSAGE});
+      } catch (error) {
+        phoneFaults.push({index, field: "contactPhone", message: phoneFault(error)});
       }
     });
     if (phoneFaults.length > 0) {
@@ -703,8 +734,11 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
               value={formData.phone}
               onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
               className="w-full rounded-2xl border-2 border-slate-300 bg-white/80 px-4 py-2.5 text-sm text-slate-900 outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:ring-4 focus:ring-slate-900/5"
-              placeholder="0712345678"
+              placeholder="0712345678 or +44 7700 900123"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              Outside Kenya? Start with + and your country code.
+            </p>
           </div>
         </div>
 
@@ -770,9 +804,12 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                 {faultFor("groupName") && <p role="alert" className="mt-1 text-xs font-medium text-red-700">{faultFor("groupName")}</p>}
               </div>
               {([
-                { key: "contactName", label: "Contact full name *", type: "text", server: "contactName" },
-                { key: "contactEmail", label: "Contact email *", type: "email", server: "contactEmail" },
-                { key: "contactPhone", label: "Contact phone *", type: "tel", server: "contactPhone" },
+                // placeholder is separate from label because the phone field
+                // needs to show the international shape, while the label has
+                // to stay the plain field name for the screen reader.
+                { key: "contactName", label: "Contact full name *", placeholder: "Contact full name *", type: "text", server: "contactName" },
+                { key: "contactEmail", label: "Contact email *", placeholder: "Contact email *", type: "email", server: "contactEmail" },
+                { key: "contactPhone", label: "Contact phone *", placeholder: "0712345678 or +44 7700 900123", type: "tel", server: "contactPhone" },
               ] as const).map((field) => (
                 <div key={field.key} className={field.key === "contactName" ? "md:col-span-2" : ""}>
                   <input
@@ -784,8 +821,13 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                     onChange={(event) => setGroupData({ ...groupData, [field.key]: event.target.value })}
                     aria-invalid={Boolean(faultFor(field.server))}
                     className={`w-full rounded-2xl border-2 bg-white/80 px-4 py-2.5 text-base text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white md:text-sm ${faultFor(field.server) ? "border-red-500 bg-red-50/60" : "border-slate-300 focus:border-slate-900"}`}
-                    placeholder={field.label}
+                    placeholder={field.placeholder}
                   />
+                  {field.key === "contactPhone" && !faultFor(field.server) && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Outside Kenya? Start with + and your country code.
+                    </p>
+                  )}
                   {faultFor(field.server) && <p role="alert" className="mt-1 text-xs font-medium text-red-700">{faultFor(field.server)}</p>}
                 </div>
               ))}
@@ -945,6 +987,23 @@ export default function RegistrationForm({ initialCategory = "21KM Half Marathon
                     `Pay ${formatUsdAmount(selectedTierUsd)} by PayPal or card next. Your entry is confirmed as soon as the payment clears.` :
                   `Pay ${formatKes(tierKes(formData.registrationTier))} by M-Pesa Paybill after submitting. Stays pending until the Foundation confirms it.`}
             </p>
+            {/*
+              * M-Pesa is a Kenyan service, so a runner abroad needs a Kenyan
+              * M-Pesa line to pay from even though their contact number is
+              * foreign. This only tells them so; it does not block the
+              * choice, because the Paybill is paid by whoever has the
+              * handset and the confirmation code is what the Foundation
+              * matches, so somebody in Kenya can pay on their behalf.
+              */}
+            {paymentMethod === "mpesa" && foreignContactNumber && (
+              <p role="status" className="text-xs text-amber-700">
+                M-Pesa Paybill has to be paid from a Kenyan M-Pesa number. Your
+                contact number is not a Kenyan one, so you will need a Kenyan
+                M-Pesa line — your own, or someone paying for you — and the
+                confirmation code from that payment. If you have neither,
+                choose PayPal or card instead.
+              </p>
+            )}
           </div>
         )}
 

@@ -254,7 +254,7 @@ export default function GroupParticipantRows({
                     onChange={(event) => onChange(index, { phone: event.target.value })}
                     aria-invalid={Boolean(errorFor(index, "contactPhone"))}
                     className={fieldClass(index, "contactPhone")}
-                    placeholder="Phone (optional)"
+                    placeholder="Phone (optional) — +44 … from abroad"
                   />
                 </div>
               </div>
