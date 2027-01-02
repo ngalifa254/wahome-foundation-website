@@ -105,6 +105,49 @@ export function TeamAndRoles({
   const [editRoles, setEditRoles] = useState<Set<string>>(new Set());
   const [busyMember, setBusyMember] = useState("");
 
+  /*
+   * The confirmation that appears beside the row that changed and then goes
+   * away on its own, because it reports something the row itself already
+   * shows: the roles column next to it is the new answer.
+   *
+   * An error is not this. An error is the reason a change did not happen, it
+   * is not visible anywhere else on the screen, and timing out would lose
+   * it — so teamError stays until it is dismissed.
+   */
+  const [rowNotice, setRowNotice] =
+    useState<{uid: string; text: string; fading: boolean} | null>(null);
+
+  /*
+   * Two timers rather than one. The first starts the fade, the second takes
+   * the element out of the DOM once it has finished, so what is left behind
+   * is nothing at all and not an invisible line that a screen reader still
+   * reads out.
+   */
+  useEffect(() => {
+    if (!rowNotice || rowNotice.fading) return undefined;
+    const fade = window.setTimeout(
+      () => setRowNotice((current) => current ? {...current, fading: true} : null),
+      4000,
+    );
+    return () => window.clearTimeout(fade);
+  }, [rowNotice]);
+
+  useEffect(() => {
+    if (!rowNotice?.fading) return undefined;
+    const remove = window.setTimeout(() => setRowNotice(null), 600);
+    return () => window.clearTimeout(remove);
+  }, [rowNotice]);
+
+  /* Escape closes the open editor, as the ✕ beside its heading does. */
+  useEffect(() => {
+    if (!editing) return undefined;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && busyMember === "") setEditing(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [editing, busyMember]);
+
   const rolesById = useMemo(
     () => new Map(roles.map((role) => [role.id, role])), [roles]);
 
@@ -238,6 +281,7 @@ export function TeamAndRoles({
   const startEditing = (member: TeamMember) => {
     setTeamError("");
     setTeamMessage("");
+    setRowNotice(null);
     setEditing(member);
     setEditRoles(new Set(member.roles.length > 0 ?
       member.roles :
@@ -274,8 +318,15 @@ export function TeamAndRoles({
     setTeamMessage("");
     try {
       await setTeamMemberRoles({uid: editing.id, roles: next});
-      setTeamMessage(`${editing.displayName} is now ` +
-        `${roleLabels(next, rolesById).join(", ")}.`);
+      // Beside the row it describes, not at the top of the screen: by the
+      // time this is read the editor below it has closed, and the roles
+      // column one cell to the left already says the same thing.
+      setRowNotice({
+        uid: editing.id,
+        text: `${editing.displayName} is now ` +
+          `${roleLabels(next, rolesById).join(", ")}.`,
+        fading: false,
+      });
       setEditing(null);
       afterChange();
     } catch (cause) {
@@ -418,7 +469,26 @@ export function TeamAndRoles({
           {teamMessage && (
             <p role="status" className="mt-3 text-sm text-foreground">{teamMessage}</p>
           )}
-          {teamError && <p role="alert" className="admin-state-message">{teamError}</p>}
+          {/*
+            * An error waits to be dismissed. Unlike a confirmation it is not
+            * restating something the table already shows — it is the reason
+            * a change did not happen, and fading it out would take the only
+            * account of that away from somebody who looked up a moment too
+            * late.
+            */}
+          {teamError && (
+            <div role="alert" className="admin-state-message flex items-start justify-between gap-3">
+              <span>{teamError}</span>
+              <button
+                type="button"
+                onClick={() => setTeamError("")}
+                aria-label="Dismiss this error"
+                className="admin-icon-button shrink-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           {canManage && !isAdding && (
             <button
@@ -523,7 +593,7 @@ export function TeamAndRoles({
             <p className="admin-state-message">No team members found.</p>
           ) : (
             <div className="admin-data-table-wrap mt-4">
-              <table className="admin-data-table">
+              <table className="admin-data-table admin-team-table">
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -540,8 +610,16 @@ export function TeamAndRoles({
                     const cannotEdit = roleEditBlocker(member);
                     const cannotRemove = removalBlocker(member);
                     const labels = roleLabels(member.roles, rolesById);
+                    const isOpen = editing?.id === member.id;
+                    const notice = rowNotice?.uid === member.id ? rowNotice : null;
                     return (
-                      <tr key={member.id}>
+                      <React.Fragment key={member.id}>
+                      <tr>
+                        {/*
+                          * One line. The email had a column of its own and a
+                          * second copy under the name, which is what made
+                          * every row two lines tall for no extra information.
+                          */}
                         <td>
                           <span
                             className="admin-cell-truncate font-medium text-foreground"
@@ -552,9 +630,6 @@ export function TeamAndRoles({
                               <span className="font-normal text-muted-foreground"> (you)</span>
                             )}
                           </span>
-                          <span className="admin-cell-truncate admin-cell-sub admin-sub-lg">
-                            {member.email || "no email on record"}
-                          </span>
                         </td>
                         <td className="admin-col-lg">
                           <span className="admin-cell-truncate" title={member.email}>
@@ -563,9 +638,12 @@ export function TeamAndRoles({
                         </td>
                         <td>
                           {labels.length === 0 ? (
+                            // Beside the role rather than under it, so an
+                            // unmigrated account does not cost the row a
+                            // second line.
                             <span title="This account predates roles; it resolves by its old role field.">
                               {member.role === "superadmin" ? "Superadmin" : "Staff"}
-                              <span className="admin-cell-sub">not migrated</span>
+                              <span className="text-muted-foreground"> · not migrated</span>
                             </span>
                           ) : (
                             <span className="admin-cell-truncate" title={labels.join(", ")}>
@@ -581,9 +659,11 @@ export function TeamAndRoles({
                             <button
                               type="button"
                               className="admin-quiet-button"
-                              onClick={() => startEditing(member)}
+                              onClick={() => isOpen ? setEditing(null) : startEditing(member)}
                               disabled={cannotEdit !== "" || busyMember === member.id}
                               title={cannotEdit || undefined}
+                              aria-expanded={isOpen}
+                              aria-controls={isOpen ? `edit-roles-${member.id}` : undefined}
                             >
                               Edit roles
                             </button>
@@ -600,6 +680,85 @@ export function TeamAndRoles({
                           </div>
                         </td>
                       </tr>
+                      {/*
+                        * The confirmation, against the row it is about. It
+                        * fades and then goes, because the roles cell above
+                        * it is already the lasting record of the change.
+                        */}
+                      {notice && (
+                        <tr className="admin-team-subrow">
+                          <td colSpan={5}>
+                            <p
+                              role="status"
+                              data-fading={notice.fading}
+                              className="admin-row-notice"
+                            >
+                              {notice.text}
+                            </p>
+                          </td>
+                        </tr>
+                      )}
+                      {/*
+                        * The editor, in place under the member it edits. One
+                        * at a time, because `editing` holds a single member:
+                        * opening another closes this one.
+                        */}
+                      {isOpen && editing && (
+                        <tr className="admin-team-subrow">
+                          <td colSpan={5}>
+                            <section
+                              id={`edit-roles-${member.id}`}
+                              aria-labelledby={`edit-roles-heading-${member.id}`}
+                              className="admin-inline-editor"
+                            >
+                              <div className="mb-3 flex items-start justify-between gap-4">
+                                <h4
+                                  id={`edit-roles-heading-${member.id}`}
+                                  className="admin-section-title"
+                                >
+                                  {editing.displayName || editing.email}&rsquo;s roles
+                                </h4>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditing(null)}
+                                  aria-label="Close the roles form"
+                                  className="admin-icon-button"
+                                >
+                                  <X className="h-4 w-4" aria-hidden="true" />
+                                </button>
+                              </div>
+                              {editing.id === currentUid && editing.role === "superadmin" &&
+                                superadminUids.length <= 1 && (
+                                <p role="status" className="admin-note">
+                                  You are the last superadmin. Give someone else the role
+                                  before giving up your own, or there will be no way back
+                                  into this screen.
+                                </p>
+                              )}
+                              {renderRoleChoices(editRoles, setEditRoles, `edit-member-${member.id}`)}
+                              <div className="mt-4 flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveRoles()}
+                                  disabled={busyMember === editing.id || editRoles.size === 0}
+                                  className="admin-primary-button disabled:opacity-60"
+                                >
+                                  {busyMember === editing.id ? "Saving…" : "Save roles"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditing(null)}
+                                  disabled={busyMember === editing.id}
+                                  className="admin-quiet-button"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </section>
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -607,53 +766,6 @@ export function TeamAndRoles({
             </div>
           )}
 
-          {editing && (
-            <section
-              aria-labelledby="edit-roles-heading"
-              className="admin-form admin-settings-section mt-4"
-            >
-              <div className="mb-4 flex items-start justify-between gap-4">
-                <h4 id="edit-roles-heading" className="admin-section-title">
-                  {editing.displayName || editing.email}&rsquo;s roles
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setEditing(null)}
-                  aria-label="Close the roles form"
-                  className="admin-icon-button"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-              {editing.id === currentUid && editing.role === "superadmin" &&
-                superadminUids.length <= 1 && (
-                <p role="status" className="admin-note">
-                  You are the last superadmin. Give someone else the role before
-                  giving up your own, or there will be no way back into this
-                  screen.
-                </p>
-              )}
-              {renderRoleChoices(editRoles, setEditRoles, "edit-member")}
-              <div className="mt-4 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSaveRoles()}
-                  disabled={busyMember === editing.id || editRoles.size === 0}
-                  className="admin-primary-button disabled:opacity-60"
-                >
-                  {busyMember === editing.id ? "Saving…" : "Save roles"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditing(null)}
-                  disabled={busyMember === editing.id}
-                  className="admin-quiet-button"
-                >
-                  Cancel
-                </button>
-              </div>
-            </section>
-          )}
         </div>
       )}
 

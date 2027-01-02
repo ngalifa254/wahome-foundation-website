@@ -66,3 +66,39 @@
   .admin-permission-groups, .admin-role-choices { grid-template-columns: minmax(0, 1fr); }
   .admin-role-meta { margin-left: 0; }
 }
+
+/*
+ * The team list, one line per member.
+ *
+ * The shared table pads a cell 12px top and bottom for rows that carry a
+ * name over a secondary line. Every cell here holds a single line, so the
+ * padding comes down and the row reads as one entry rather than a card.
+ */
+.admin-team-table td { padding-top: 8px; padding-bottom: 8px; white-space: nowrap; }
+.admin-team-table .admin-row-actions { gap: 8px; }
+
+/*
+ * The editor and the confirmation, in their own rows beneath the member.
+ * No bottom rule: the row above owns the separation, and a second line under
+ * an expanded editor would read as a divider between it and its own member.
+ */
+.admin-team-subrow > td { padding: 0 16px; border-bottom: 0; white-space: normal; }
+.admin-inline-editor { padding: 14px 0 18px; }
+
+/*
+ * The confirmation fades rather than vanishing, then is removed outright by
+ * the second timer in TeamAndRoles.tsx. Red because it is the only colour
+ * this table spends, and it is spent on the line that just changed.
+ */
+.admin-row-notice {
+  margin: 0;
+  padding: 6px 0 10px;
+  color: var(--destructive);
+  font-size: 13px;
+  transition: opacity 450ms ease;
+}
+.admin-row-notice[data-fading="true"] { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-row-notice { transition: none; }
+}

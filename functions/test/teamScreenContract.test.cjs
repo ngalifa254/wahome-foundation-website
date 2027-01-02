@@ -130,8 +130,16 @@ describe("the team tab's own protections", () => {
     assert.match(screen, /superadminUids\.length <= 1/);
   });
 
+  /*
+   * Matched against the screen with its whitespace collapsed. The sentence is
+   * the contract; where JSX happens to wrap it is not, and pinning the line
+   * breaks meant re-indenting the warning counted as removing it.
+   */
   it("warns the last superadmin before they give the role up", () => {
-    assert.match(screen, /You are the last superadmin\. Give someone else the role before/);
+    assert.match(
+      screen.replace(/\s+/g, " "),
+      /You are the last superadmin\. Give someone else the role before giving up your own/,
+    );
   });
 
   it("asks before taking the superadmin role away from anyone", () => {
@@ -193,5 +201,92 @@ describe("the hidden Roles and Audit log tabs", () => {
         `${name} is no longer exported by the server`,
       );
     }
+  });
+});
+
+/*
+ * The team list: one line per member, the editor in place under it, and a
+ * confirmation that goes away on its own.
+ */
+describe("the compact team list", () => {
+  const flat = screen.replace(/\s+/g, " ");
+
+  it("drops the duplicate email that made every row two lines", () => {
+    assert.equal(
+      /admin-cell-sub admin-sub-lg/.test(screen),
+      false,
+      "the stacked email sub-line is back under the name",
+    );
+  });
+
+  it("keeps all four columns and both row actions", () => {
+    for (const heading of ["Name", "Email", "Roles", "Last sign-in"]) {
+      assert.ok(flat.includes(`<th>${heading}</th>`) ||
+        flat.includes(`>${heading}</th>`), `the ${heading} column is gone`);
+    }
+    assert.match(flat, /Edit roles <\/button>|Edit roles<\/button>/);
+    assert.match(flat, /Remove <\/button>|"Remove"\}/);
+  });
+
+  it("marks an unmigrated account beside the role, not under it", () => {
+    assert.match(flat, /· not migrated/);
+  });
+
+  it("opens the editor in a row under the member it edits", () => {
+    assert.match(screen, /id=\{`edit-roles-\$\{member\.id\}`\}/);
+    assert.match(screen, /aria-controls=\{isOpen \? `edit-roles-\$\{member\.id\}` : undefined\}/);
+    assert.match(screen, /className="admin-team-subrow"/);
+  });
+
+  /*
+   * One editor at a time falls out of `editing` holding a single member
+   * rather than a set, so opening one closes the last. The assertion is that
+   * the row draws from that single value.
+   */
+  it("opens one at a time", () => {
+    assert.match(screen, /const isOpen = editing\?\.id === member\.id;/);
+    assert.match(screen, /useState<TeamMember \| null>\(null\)/);
+  });
+
+  it("closes on Escape and on the ✕", () => {
+    assert.match(flat, /if \(event\.key === "Escape" && busyMember === ""\) setEditing\(null\);/);
+    assert.match(screen, /window\.addEventListener\("keydown", closeOnEscape\)/);
+    assert.match(screen, /aria-label="Close the roles form"/);
+  });
+
+  it("no longer keeps an editor at the bottom of the page", () => {
+    assert.equal(
+      /aria-labelledby="edit-roles-heading"/.test(screen),
+      false,
+      "the page-bottom editor is still there, so edits happen away from the row",
+    );
+  });
+
+  it("puts the confirmation against the row, and fades it", () => {
+    assert.match(screen, /setRowNotice\(\{/);
+    assert.match(screen, /uid: editing\.id,/);
+    assert.match(screen, /className="admin-row-notice"/);
+    assert.match(screen, /data-fading=\{notice\.fading\}/);
+    // The sentence is built from two template literals, so match each.
+    assert.match(flat, /\$\{editing\.displayName\} is now/);
+    assert.match(flat, /\$\{roleLabels\(next, rolesById\)\.join\(", "\)\}\./);
+  });
+
+  it("removes the confirmation rather than leaving it invisible", () => {
+    assert.match(screen, /setTimeout\(\s*\(\) => setRowNotice\(null\), 600\)|setRowNotice\(null\), 600\)/);
+  });
+
+  /*
+   * The asymmetry the brief asks for: a confirmation times out, an error
+   * does not. An error is the only record that a change failed.
+   */
+  it("leaves errors up until they are dismissed", () => {
+    assert.match(screen, /onClick=\{\(\) => setTeamError\(""\)\}/);
+    assert.match(screen, /aria-label="Dismiss this error"/);
+    assert.equal(
+      /setTeamError\(""\), \d+\)/.test(screen),
+      false,
+      "an error is on a timer, so it can disappear before it is read",
+    );
   });
 });
