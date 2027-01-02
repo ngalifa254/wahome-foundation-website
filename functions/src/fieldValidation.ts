@@ -77,6 +77,18 @@ export const PHONE_MESSAGE =
   "or an international number starting with + and its country code.";
 
 /**
+ * The message for a number with no + that is not a valid Kenyan one.
+ *
+ * Someone abroad types their number the way they type it at home, so a UK
+ * runner enters 07700 900123. That starts 0 and is not a Kenyan mobile, and
+ * the general message above answers it with Kenyan examples, which reads as
+ * "your number is wrong" rather than "tell us which country". This says the
+ * one thing that will fix it.
+ */
+export const PHONE_COUNTRY_CODE_MESSAGE =
+  "Add your country code, e.g. +44 7700 900123";
+
+/**
  * Validates a phone number and stores it in one shape.
  *
  * The old rule accepted any seven to fifteen digits, which let a landline
@@ -105,22 +117,47 @@ export function normalizePhoneNumber(value: unknown): string {
     throw new FieldValidationError(PHONE_MESSAGE);
   }
 
+  // Whether they declared a country themselves. This decides which message a
+  // refusal carries: someone who wrote a + was telling us the country and got
+  // the number wrong, while someone who wrote none may simply not know we
+  // need one.
+  const declaresCountry = cleaned.startsWith("+");
+
+  // The two Kenyan shapes, unchanged. Every Kenyan number normalises to the
+  // same +254… it always has, so stored records and the dashboard search
+  // that matches on them are untouched by this function's other branches.
   const kenyanLocal = /^0([17][0-9]{8})$/.exec(cleaned);
   if (kenyanLocal) return `+254${kenyanLocal[1]}`;
 
   const kenyanFull = /^(?:\+?254)([17][0-9]{8})$/.exec(cleaned);
   if (kenyanFull) return `+254${kenyanFull[1]}`;
 
-  // A number that starts 0 or 254 and reached here is a malformed Kenyan
-  // one, not an international number, so it is refused rather than kept.
+  /*
+   * A number that starts 0 or 254 and reached here is a malformed Kenyan one,
+   * not an international number, so it is refused rather than kept. This must
+   * stay ahead of the international branch below: +254712345 would otherwise
+   * pass as a nine-digit international number instead of being caught as a
+   * Kenyan number three digits short.
+   *
+   * A UK number written 07700 900123 also lands here, which is why the
+   * refusal asks for a country code when none was given.
+   */
   if (/^(?:0|\+?254)/.test(cleaned)) {
-    throw new FieldValidationError(PHONE_MESSAGE);
+    throw new FieldValidationError(
+      declaresCountry ? PHONE_MESSAGE : PHONE_COUNTRY_CODE_MESSAGE,
+    );
   }
 
-  const international = /^\+([1-9][0-9]{7,14})$/.exec(cleaned);
+  // E.164: a country code that cannot start with 0, and seven to fifteen
+  // digits in all.
+  const international = /^\+([1-9][0-9]{6,14})$/.exec(cleaned);
   if (international) return `+${international[1]}`;
 
-  throw new FieldValidationError(PHONE_MESSAGE);
+  // Digits with no + and no Kenyan shape: 447700900123, or a bare 712345678.
+  // The country code is the missing piece, so that is what is asked for.
+  throw new FieldValidationError(
+    declaresCountry ? PHONE_MESSAGE : PHONE_COUNTRY_CODE_MESSAGE,
+  );
 }
 
 /** The message shown when an M-Pesa confirmation code is not valid. */
