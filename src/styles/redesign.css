@@ -165,11 +165,14 @@ button:focus-visible,a:focus-visible { outline:3px solid #bd9135; outline-offset
 .chevron-open { transform:rotate(-90deg); transition:transform .2s; }
 .programme-dropdown { position:absolute; top:calc(100% + 14px); left:0; width:240px; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 16px 40px #16324a1f; padding:8px; display:flex; flex-direction:column; gap:2px; }
 .desktop-nav .programme-dropdown button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:12px 14px; border:0; border-radius:8px; font-size:var(--type-caption); font-weight:600; text-align:left; color:#1a1a1a; }
-.desktop-nav .programme-dropdown button svg { color:var(--green); opacity:0; transform:translateX(-4px); transition:opacity .15s,transform .15s; }
+/* The arrow sits after every dropdown item at rest, as it does in the mobile
+   nav. It used to start at opacity:0 and slide in on hover or for the current
+   page, which left a desktop visitor no sign that the row led anywhere until
+   they were already pointing at it. Hover and the current page still mark
+   themselves with the row's own background and colour below. */
+.desktop-nav .programme-dropdown button svg { color:var(--green); }
 .desktop-nav .programme-dropdown button:hover { background:var(--paper); color:var(--green); }
-.desktop-nav .programme-dropdown button:hover svg { opacity:1; transform:translateX(0); }
 .desktop-nav .programme-dropdown button[aria-current] { color:var(--green); background:var(--paper); }
-.desktop-nav .programme-dropdown button[aria-current] svg { opacity:1; transform:translateX(0); }
 .desktop-nav .programme-dropdown button[aria-current]::after { display:none; }
 html { scroll-padding-top:105px; }
 @media(max-width:640px) { .header-utility { font-size:var(--type-caption); } .header-utility > div { min-height:27px; } .mobile-nav { max-height:calc(100dvh - 76px); } }

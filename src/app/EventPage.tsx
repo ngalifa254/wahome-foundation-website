@@ -141,7 +141,6 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
   const [step, setStep] = useState<"package" | "details">("package");
   const [packageId, setPackageId] = useState("");
   const [recurrence, setRecurrence] = useState<SponsorshipRecurrence>("one_time");
-  const [needsInvoice, setNeedsInvoice] = useState(false);
   const turnstileContainer = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
@@ -259,9 +258,12 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
       supportMessage: String(formData.get("supportMessage") ?? ""),
       sponsorshipPackage: chosen.id,
       recurrence: asksRecurrence ? recurrence : "one_time",
-      needsInvoice,
-      billingOrganization: needsInvoice ? String(formData.get("billingOrganization") ?? "") : "",
-      billingEmail: needsInvoice ? String(formData.get("billingEmail") ?? "") : "",
+      // No invoice request and no billing details: this form stopped asking.
+      // Sending nothing is deliberate, and the server reads a missing
+      // needsInvoice as false and stores no billing address, so a new enquiry
+      // is filed exactly as an unticked box used to file it. Staff can still
+      // mark one as invoice-requested in the Sponsor enquiries editor, and
+      // enquiries filed while the box existed keep what they were given.
       submissionId: submissionId.current,
       turnstileToken,
     };
@@ -334,12 +336,6 @@ function SponsorForm({ onComplete }: { onComplete: (confirmation: SponsorConfirm
           <label className="run-sponsor-choice"><input type="radio" name="recurrence" value="every_year" checked={recurrence === "every_year"} onChange={() => setRecurrence("every_year")} />Every year</label>
         </div>
       </fieldset>}
-
-      <label className="run-consent"><input type="checkbox" name="needsInvoice" checked={needsInvoice} onChange={(event) => setNeedsInvoice(event.target.checked)} />I need an invoice</label>
-      {needsInvoice && <div className="run-form-grid">
-        <SponsorField id="sponsor-billing-organization" name="billingOrganization" label="Billing organisation name" autoComplete="organization" />
-        <SponsorField id="sponsor-billing-email" name="billingEmail" label="Billing email" type="email" autoComplete="email" />
-      </div>}
 
       <div className="run-form-grid">
         <div className={`${fieldClass} run-field-wide`}>
