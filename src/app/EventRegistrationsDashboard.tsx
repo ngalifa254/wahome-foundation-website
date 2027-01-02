@@ -2075,7 +2075,7 @@ export default function EventRegistrationsDashboard({ onSignOut, initialView }: 
             * team-management panel on it would be the whole of a screen they
             * were sent to by way of apology.
             */}
-          {may("team.view") && navItems.length > 0 && <TeamAndRoles currentUid={currentUid} canManage={may("team.manage")} canManageSuperadmins={may("team.manage_superadmins")} confirm={confirm} />}
+          {may("team.view") && navItems.length > 0 && <TeamAndRoles currentUid={currentUid} canManage={may("team.manage")} canManageSuperadmins={may("team.manage_superadmins")} canViewAuditLog={may("team.view")} confirm={confirm} />}
         </section>}
         {/*
           * No rail items and not in Settings: a role that reaches none of the

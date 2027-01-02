@@ -54,9 +54,13 @@
 .admin-audit-list { margin: 12px 0 0; padding: 0; list-style: none; }
 .admin-audit-entry { padding: 12px 0; border-top: 1px solid var(--border); }
 .admin-audit-entry:last-child { border-bottom: 1px solid var(--border); }
-.admin-audit-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; color: var(--muted-foreground); font-size: 12px; }
-.admin-audit-action { color: var(--foreground); font-size: 12px; font-weight: 600; }
-.admin-audit-summary { margin: 4px 0 0; max-width: 80ch; color: var(--foreground); font-size: 14px; }
+.admin-audit-summary { margin: 0; max-width: 80ch; color: var(--foreground); font-size: 14px; }
+/*
+ * The time, on the end of the sentence rather than above it. Muted and
+ * nowrap, so a wrapped entry breaks inside the sentence and never leaves the
+ * date by itself on the last line.
+ */
+.admin-audit-when { color: var(--muted-foreground); white-space: nowrap; }
 .admin-audit-detail { margin: 2px 0 0; color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
 
 @media (max-width: 560px) {
@@ -128,3 +132,28 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-row-notice { transition: none; }
 }
+
+/*
+ * The way into the activity log, at the end of the heading's line.
+ *
+ * Below 640px the label is hidden (Tailwind's `hidden sm:inline` in
+ * TeamAndRoles.tsx) and the icon is the whole button, so the 16px side
+ * padding that suits a label would leave a wide blank pill. 10px keeps it
+ * close to square while the 40px height keeps the tap target. The number
+ * here and Tailwind's `sm` must stay the same: both are 640px.
+ */
+@media (max-width: 639px) {
+  .admin-secondary-button.admin-activity-button {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+/*
+ * The activity log panel.
+ *
+ * Sheet brings its own frame, the ✕, Escape and the focus trap; all this adds
+ * is room for the ✕ beside the title, which sits at top-4 right-4 and would
+ * otherwise land on a long heading.
+ */
+.admin-activity-panel [data-slot="sheet-title"] { padding-right: 32px; }

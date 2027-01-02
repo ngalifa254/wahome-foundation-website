@@ -3,7 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {describe, it} = require("node:test");
 const {PERMISSION_GROUPS} = require("../lib/permissionGroups.js");
-const {PERMISSIONS} = require("../lib/permissions.js");
+const {
+  BUILT_IN_ROLES,
+  PERMISSIONS,
+  PERMISSION_CATALOGUE,
+} = require("../lib/permissions.js");
 
 /*
  * The Team & roles screen against the server it talks to.
@@ -472,5 +476,167 @@ describe("the role checkboxes", () => {
     );
     const calls = [...screen.matchAll(/renderRoleChoices\(/g)];
     assert.equal(calls.length, 2, "a third caller would need its own check");
+  });
+});
+
+/*
+ * The activity log, reached by the button in the heading rather than by the
+ * tab that is hidden.
+ */
+describe("the activity log panel", () => {
+  const flat = screen.replace(/\s+/g, " ");
+  const auditTab = read(
+    "..", "src", "app", "components", "admin", "AuditLogTab.tsx");
+  const dashboard = read("..", "src", "app", "EventRegistrationsDashboard.tsx");
+
+  it("puts the button on the heading's own line, at the far end", () => {
+    assert.match(
+      flat,
+      /<div className="flex items-center justify-between gap-4"> <h3 id="settings-team-heading"/,
+    );
+    assert.match(flat, /className="admin-secondary-button admin-activity-button"/);
+    assert.match(flat, /<History className="h-4 w-4" aria-hidden="true" \/>/);
+  });
+
+  /*
+   * The label goes on a phone and the aria-label does not, so the button is
+   * still called something to a screen reader at every width.
+   */
+  it("is icon-only on a phone, and still named", () => {
+    assert.match(flat, /aria-label="Activity log"/);
+    assert.match(flat, /<span className="hidden sm:inline">Activity log<\/span>/);
+    const css = read(
+      "..", "src", "app", "components", "admin", "TeamAndRoles.css");
+    assert.match(
+      css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " "),
+      /@media \(max-width: 639px\) \{ \.admin-secondary-button\.admin-activity-button/,
+    );
+  });
+
+  it("opens a panel from the right, which brings its own ✕ and Escape", () => {
+    assert.match(flat, /<Sheet open=\{isActivityOpen\} onOpenChange=\{setIsActivityOpen\}>/);
+    assert.match(flat, /side="right"/);
+    const sheet = read("..", "src", "app", "components", "ui", "sheet.tsx");
+    assert.match(sheet, /SheetPrimitive\.Close/, "the sheet no longer has a ✕");
+    assert.match(sheet, /<span className="sr-only">Close<\/span>/);
+  });
+
+  /*
+   * The inline role editor listens for Escape too. Without the guard one
+   * press would close the panel and discard an open editor behind it.
+   */
+  it("does not let Escape close the panel and an open editor at once", () => {
+    assert.match(flat, /if \(!editing \|\| isActivityOpen\) return undefined;/);
+  });
+
+  it("reuses the audit component rather than building a second one", () => {
+    const uses = [...screen.matchAll(/<AuditLogTab/g)];
+    assert.equal(uses.length, 2, "the panel and the hidden tab should be the only two");
+    // Both given the same three props from the same state.
+    for (const prop of [
+      "entries={entries}",
+      "isLoading={isLoadingAudit}",
+      "error={auditError}",
+    ]) {
+      assert.equal(
+        [...flat.matchAll(new RegExp(prop.replace(/[{}]/g, "\\$&"), "g"))].length,
+        2,
+        `the two AuditLogTab call sites disagree about ${prop}`,
+      );
+    }
+  });
+
+  it("reuses the one server function, and fetches only when opened", () => {
+    assert.match(screen, /listTeamAuditLog\(\{\}\)/);
+    assert.match(flat, /if \(isActivityOpen \|\| tab === "audit"\) void loadAudit\(\);/);
+    assert.equal(
+      /listTeamAuditLog/.test(auditTab),
+      false,
+      "AuditLogTab fetches for itself instead of being given its entries",
+    );
+  });
+
+  /*
+   * team.view is what listTeamAuditLog checks, and its catalogue summary says
+   * so: "See the team list, the roles and the audit log". The button is gated
+   * on the same permission, passed in rather than assumed.
+   */
+  it("shows the button only to somebody the server would serve", () => {
+    assert.match(flat, /\{canViewAuditLog && \(/);
+    assert.match(dashboard, /canViewAuditLog=\{may\("team\.view"\)\}/);
+    assert.match(
+      server,
+      /await requirePermission\(request\.auth\?\.uid, "team\.view", TEAM_VIEW_MESSAGES\);/,
+      "the server no longer checks team.view for the log",
+    );
+    const entry = PERMISSION_CATALOGUE.find((item) => item.name === "team.view");
+    assert.ok(entry, "team.view has left the catalogue");
+    assert.match(entry.summary, /audit log/);
+  });
+
+  it("is hidden from every role that does not hold team.view", () => {
+    const expected = {
+      "superadmin": true,
+      "staff-legacy": true,
+      "race-coordinator": false,
+      "finance": false,
+      "scholarship-officer": false,
+      "viewer": false,
+    };
+    for (const [roleId, shows] of Object.entries(expected)) {
+      const role = BUILT_IN_ROLES[roleId];
+      assert.ok(role, `the ${roleId} role is gone`);
+      const held = new Set(role.permissions);
+      const may = held.has("*") || held.has("team.view");
+      assert.equal(may, shows, `${roleId} sees the Activity log button: ${may}`);
+    }
+  });
+
+  it("keeps both tabs hidden, so the button is the only way in", () => {
+    assert.match(screen, /const SHOW_ROLES_AND_AUDIT_TABS = false;/);
+  });
+});
+
+/*
+ * What one entry reads as.
+ */
+describe("an activity log entry", () => {
+  const auditTab = read(
+    "..", "src", "app", "components", "admin", "AuditLogTab.tsx");
+  const flat = auditTab.replace(/\s+/g, " ");
+
+  it("is the sentence the server wrote, then the time", () => {
+    assert.match(flat, /\{sentenceFor\(entry\)\} <span className="admin-audit-when"> \{" · "\}/);
+    assert.match(flat, /<time dateTime=\{entry\.at \|\| undefined\}> \{formatAuditTime\(entry\.at\)\}/);
+  });
+
+  /*
+   * The sentence is built on the server at the time of the change, so a role
+   * since renamed still reads correctly. Nothing here rewrites it.
+   */
+  it("does not rewrite the stored sentence, only its full stop", () => {
+    assert.match(auditTab, /return summary\.replace\(\/\\\.\$\/, ""\);/);
+  });
+
+  it("no longer repeats the action above the sentence", () => {
+    assert.equal(
+      /admin-audit-action|admin-audit-meta/.test(auditTab),
+      false,
+      "the action label row is back over every entry",
+    );
+  });
+
+  /*
+   * Removing that row left ACTION_LABELS as the fallback for an entry with
+   * no sentence, which is what keeps a dotted id off the screen - the thing
+   * "names every action the audit log can record" above is checking.
+   */
+  it("still has a name for an entry that has no sentence", () => {
+    assert.match(auditTab, /const ACTION_LABELS: Record<string, string> = \{/);
+    assert.match(auditTab, /return ACTION_LABELS\[entry\.action\] \?\? entry\.action;/);
+  });
+
+  it("is newest first, which the server orders", () => {
+    assert.match(server, /\.collection\("auditLog"\)\.orderBy\("at", "desc"\)/);
   });
 });

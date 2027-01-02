@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from "react";
 import {sendPasswordResetEmail} from "firebase/auth";
-import {MoreHorizontal, UserPlus, X} from "lucide-react";
+import {History, MoreHorizontal, UserPlus, X} from "lucide-react";
 import {auth} from "../../../lib/adminAuth";
 import {
   DropdownMenu,
@@ -9,6 +9,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "../ui/sheet";
 import {RolesTab} from "./RolesTab";
 import {AuditLogTab} from "./AuditLogTab";
 import {
@@ -58,6 +65,10 @@ type TeamTab = "team" | "roles" | "audit";
  * reads are still the roles the server resolves. Only the two buttons are
  * gone. Set this to true and both come back with nothing else to change.
  *
+ * The audit log is no longer only behind its hidden tab: the Activity log
+ * button in the heading opens the same component in a side panel, and that is
+ * the way in. Turning this on would give it a second one, which is harmless.
+ *
  * The render branches for them are deliberately left below rather than
  * deleted, so turning this on does not need them written again.
  */
@@ -90,6 +101,18 @@ export interface TeamAndRolesProps {
   canManage: boolean;
   /** Whether this person holds team.manage_superadmins. */
   canManageSuperadmins: boolean;
+  /*
+   * Whether this person may read the audit log, which is team.view - the same
+   * permission listTeamAuditLog checks, and the one whose catalogue summary
+   * reads "See the team list, the roles and the audit log".
+   *
+   * It is passed in rather than assumed, even though the dashboard only
+   * renders this screen to somebody who already holds team.view, so the
+   * button has a stated gate rather than an incidental one. If the log is
+   * ever given a permission of its own, this prop is the single place the
+   * caller changes.
+   */
+  canViewAuditLog: boolean;
   confirm: (request: ConfirmRequest) => Promise<boolean>;
 }
 
@@ -97,9 +120,12 @@ export function TeamAndRoles({
   currentUid,
   canManage,
   canManageSuperadmins,
+  canViewAuditLog,
   confirm,
 }: TeamAndRolesProps) {
   const [tab, setTab] = useState<TeamTab>("team");
+  /* The activity log panel, which is how the audit log is reached. */
+  const [isActivityOpen, setIsActivityOpen] = useState(false);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -155,15 +181,22 @@ export function TeamAndRoles({
     return () => window.clearTimeout(remove);
   }, [rowNotice]);
 
-  /* Escape closes the open editor, as the ✕ beside its heading does. */
+  /*
+   * Escape closes the open editor, as the ✕ beside its heading does.
+   *
+   * Not while the activity panel is open. The panel is a dialog and takes
+   * Escape for itself; without this guard one press would close the panel and
+   * throw away an open role editor behind it, which is not what was asked
+   * for and would not be visible when it happened.
+   */
   useEffect(() => {
-    if (!editing) return undefined;
+    if (!editing || isActivityOpen) return undefined;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && busyMember === "") setEditing(null);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [editing, busyMember]);
+  }, [editing, busyMember, isActivityOpen]);
 
   const rolesById = useMemo(
     () => new Map(roles.map((role) => [role.id, role])), [roles]);
@@ -215,16 +248,24 @@ export function TeamAndRoles({
     void loadTeam();
   }, [loadTeam]);
 
-  // Loaded when the tab is opened, and again after any change, so the newest
-  // entry is the one the person just caused.
+  /*
+   * Loaded when the log is opened, and again after any change, so the newest
+   * entry is the one the person just caused.
+   *
+   * Either way in triggers it: the panel, which is the way in now, and the
+   * hidden tab, so that flipping SHOW_ROLES_AND_AUDIT_TABS back on does not
+   * leave the tab showing an empty log. Nothing is fetched for somebody who
+   * never opens it, which is the point of fetching here rather than on mount.
+   */
   useEffect(() => {
-    if (tab === "audit") void loadAudit();
-  }, [tab, loadAudit]);
+    if (isActivityOpen || tab === "audit") void loadAudit();
+  }, [isActivityOpen, tab, loadAudit]);
 
   const afterChange = useCallback(() => {
     void loadTeam();
-    if (tab === "audit") void loadAudit();
-  }, [loadTeam, loadAudit, tab]);
+    // Only while the log is on screen; opening it later fetches it fresh.
+    if (isActivityOpen || tab === "audit") void loadAudit();
+  }, [loadTeam, loadAudit, isActivityOpen, tab]);
 
   const closeAddForm = () => {
     setIsAdding(false);
@@ -487,9 +528,33 @@ export function TeamAndRoles({
       aria-labelledby="settings-team-heading"
       className="admin-settings-section"
     >
-      <h3 id="settings-team-heading" className="admin-section-title">
-        Team &amp; roles
-      </h3>
+      {/*
+        * The heading, with the way into the activity log at the other end of
+        * its line. items-center rather than baseline: the button is 40px tall
+        * and would drag an 18px heading off its own line otherwise.
+        */}
+      <div className="flex items-center justify-between gap-4">
+        <h3 id="settings-team-heading" className="admin-section-title">
+          Team &amp; roles
+        </h3>
+        {canViewAuditLog && (
+          <button
+            type="button"
+            onClick={() => setIsActivityOpen(true)}
+            className="admin-secondary-button admin-activity-button"
+            aria-label="Activity log"
+          >
+            <History className="h-4 w-4" aria-hidden="true" />
+            {/*
+              * Below 640px the icon is the whole button, so the name is
+              * carried by aria-label above, which is on the button at every
+              * width. The padding narrows at the same breakpoint, in
+              * TeamAndRoles.css.
+              */}
+            <span className="hidden sm:inline">Activity log</span>
+          </button>
+        )}
+      </div>
 
       {/* One tab is not a choice, so the row only appears when there are two. */}
       {TABS.length > 1 && (
@@ -881,6 +946,44 @@ export function TeamAndRoles({
             error={auditError}
           />
         </div>
+      )}
+
+      {/*
+        * The activity log, in a panel from the right.
+        *
+        * The same AuditLogTab the hidden tab renders, given the same three
+        * props from the same listTeamAuditLog call - the panel is a place to
+        * put it, not a second copy of it. Sheet is the repo's own Radix
+        * dialog: it brings the ✕, Escape, the focus trap and the scroll lock,
+        * so none of those are written here.
+        *
+        * Mounted only while open, so the log is built from the entries that
+        * had just been fetched rather than from whatever was left over.
+        */}
+      {canViewAuditLog && (
+        <Sheet open={isActivityOpen} onOpenChange={setIsActivityOpen}>
+          <SheetContent
+            side="right"
+            aria-describedby="activity-log-description"
+            className="admin-activity-panel w-full sm:max-w-md"
+          >
+            <SheetHeader className="border-b border-border p-6 pb-4">
+              <SheetTitle className="admin-section-title">
+                Activity log
+              </SheetTitle>
+              <SheetDescription id="activity-log-description">
+                Every change to the team and to the roles, newest first.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+              <AuditLogTab
+                entries={entries}
+                isLoading={isLoadingAudit}
+                error={auditError}
+              />
+            </div>
+          </SheetContent>
+        </Sheet>
       )}
     </section>
   );
