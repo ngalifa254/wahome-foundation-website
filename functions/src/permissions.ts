@@ -427,7 +427,14 @@ export const BUILT_IN_ROLES: Readonly<Record<BuiltInRoleId, RoleDefinition>> = {
     builtIn: true,
   },
   "staff-legacy": {
-    name: "Staff (legacy)",
+    /*
+     * The id stays staff-legacy: it is written into admins/{uid}.roles, seeded
+     * into roles/{roleId} and named by adminRoleMigration, so renaming it
+     * would strand every account holding it. Only the label people read
+     * changed, because "(legacy)" described the migration to whoever built it
+     * and described nothing to the staff member looking at their own row.
+     */
+    name: "Staff",
     description:
       "What a staff account can do: read everything, create and edit " +
       "records, confirm payments, upload documents, change a status one row " +
@@ -621,6 +628,45 @@ export function readRolePermissions(stored: unknown): Permission[] {
     if (isPermission(value) && !names.includes(value)) names.push(value);
   }
   return names;
+}
+
+/*
+ * Whether an account has anything to go to in Student Center.
+ *
+ * Student Center opens on a list, so holding a permission that acts on a
+ * record without one that reads it leads to a screen with nothing on it.
+ * These four are the entry points: the four record kinds with a list of their
+ * own. documents.view is deliberately not among them, because a document is
+ * reached through the scholar it belongs to, and settings.view is a tab
+ * inside the app rather than a way into it.
+ *
+ * Typed as Permission, so a name that is not in the catalogue above is a
+ * compile error rather than a link that quietly never appears.
+ */
+export const STUDENT_CENTER_ENTRY_PERMISSIONS: readonly Permission[] = [
+  "applicants.view",
+  "scholars.view",
+  "beneficiaries.view",
+  "resources.view",
+];
+
+/**
+ * Whether these permissions reach any Student Center list.
+ *
+ * The one answer to "show the Student Center link" and "is it safe to send
+ * this account there". Both apps ask it of the same list, so a role that
+ * gains a Student Center list gains the link with it and nothing has to be
+ * kept in step by hand.
+ * @param {Iterable<string>} permissions The resolved permission names.
+ * @return {boolean} True when at least one entry point is held.
+ */
+export function hasStudentCenterAccess(
+  permissions: Iterable<string>,
+): boolean {
+  const held = permissions instanceof Set ?
+    permissions :
+    new Set<string>(permissions);
+  return STUDENT_CENTER_ENTRY_PERMISSIONS.some((name) => held.has(name));
 }
 
 /**

@@ -20,7 +20,16 @@ export interface AuditLogTabProps {
   error: string;
 }
 
-/** What the action column shows instead of the stored id. */
+/*
+ * What an entry is called when it has no sentence of its own.
+ *
+ * No longer shown above every entry - the summary says what happened in
+ * words, so a label repeating it made each entry a line taller and said the
+ * same thing twice. It is the fallback instead: an entry stored before
+ * summaries existed, or one the server wrote without one, still reads as
+ * something rather than as a dotted id. Every action the server can write
+ * needs an entry here, which teamScreenContract.test.cjs checks.
+ */
 const ACTION_LABELS: Record<string, string> = {
   "member.added": "Member added",
   "member.roles_changed": "Roles changed",
@@ -29,6 +38,23 @@ const ACTION_LABELS: Record<string, string> = {
   "role.updated": "Role edited",
   "role.deleted": "Role deleted",
 };
+
+/**
+ * The sentence an entry reads as, without the full stop it was stored with.
+ *
+ * The summary already names who acted, what changed and whom it was for -
+ * "George Nganga changed Local Finance's roles from Staff to Finance." - so
+ * the entry needs the time after it and nothing else. The stop comes off
+ * because the time follows on the same line, and "…to Finance. · 2 Jan" reads
+ * as a typo. The stored text is not touched, only what is shown.
+ * @param {AuditEntry} entry The entry.
+ * @return {string} The sentence to show.
+ */
+function sentenceFor(entry: AuditEntry): string {
+  const summary = entry.summary.trim();
+  if (summary) return summary.replace(/\.$/, "");
+  return ACTION_LABELS[entry.action] ?? entry.action;
+}
 
 /** Everyone who appears in the log, as actor or as target. */
 interface Person {
@@ -116,17 +142,29 @@ export function AuditLogTab({entries, isLoading, error}: AuditLogTabProps) {
         </p>
       ) : (
         <ol className="admin-audit-list">
+          {/*
+            * One sentence and the time it happened, on one line.
+            *
+            * The action used to be repeated above the sentence as its own
+            * label - "Roles changed" over "…changed Local Finance's roles
+            * from Staff to Finance" - which said the same thing twice and
+            * made every entry three lines tall.
+            *
+            * The account stays, quietly, underneath. Two people can share a
+            * display name, and in a log of who changed whose permissions
+            * that is the one ambiguity worth a second line.
+            */}
           {shown.map((entry) => (
             <li key={entry.id} className="admin-audit-entry">
-              <div className="admin-audit-meta">
-                <span className="admin-audit-action">
-                  {ACTION_LABELS[entry.action] ?? entry.action}
+              <p className="admin-audit-summary">
+                {sentenceFor(entry)}
+                <span className="admin-audit-when">
+                  {" · "}
+                  <time dateTime={entry.at || undefined}>
+                    {formatAuditTime(entry.at)}
+                  </time>
                 </span>
-                <time dateTime={entry.at || undefined}>
-                  {formatAuditTime(entry.at)}
-                </time>
-              </div>
-              <p className="admin-audit-summary">{entry.summary}</p>
+              </p>
               <p className="admin-audit-detail">
                 {entry.actorEmail || entry.actorUid}
                 {entry.targetType === "role" && <> · role <code>{entry.targetId}</code></>}

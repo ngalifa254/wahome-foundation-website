@@ -1,6 +1,7 @@
 /* eslint-disable max-len */
 const {initializeApp} = require("firebase-admin/app");
 const {rolesForLegacyRole} = require("../lib/permissions.js");
+const {legacyRoleFor} = require("../lib/teamChanges.js");
 const {getAuth} = require("firebase-admin/auth");
 const {FieldValue, Timestamp, getFirestore} = require("firebase-admin/firestore");
 
@@ -26,6 +27,45 @@ const nonAdminEmail = "viewer.local@example.test";
 const nonAdminPassword = "LocalViewer!2026";
 const staffEmail = "staff.local@example.test";
 const staffPassword = "LocalStaff!2026";
+
+/*
+ * One account per built-in role that is otherwise assigned to nobody, so the
+ * four roles defined in permissions.ts can actually be signed into and looked
+ * at. They exist only here: this script refuses to run against anything but
+ * the emulator, and these addresses are @example.test, a reserved name that
+ * cannot receive mail and cannot be registered.
+ *
+ * viewer.local@example.test is already taken, by a sign-in with no admins
+ * document at all — the "signed in but not an administrator" case. The viewer
+ * *role* therefore gets its own address rather than quietly changing what
+ * that one tests.
+ */
+const ROLE_LOGINS = [
+  {
+    roleId: "race-coordinator",
+    email: "race.local@example.test",
+    password: "LocalRace!2026",
+    displayName: "Local Race Coordinator",
+  },
+  {
+    roleId: "finance",
+    email: "finance.local@example.test",
+    password: "LocalFinance!2026",
+    displayName: "Local Finance",
+  },
+  {
+    roleId: "scholarship-officer",
+    email: "officer.local@example.test",
+    password: "LocalOfficer!2026",
+    displayName: "Local Scholarship Officer",
+  },
+  {
+    roleId: "viewer",
+    email: "viewer.role.local@example.test",
+    password: "LocalViewerRole!2026",
+    displayName: "Local Viewer Role",
+  },
+];
 
 function date(value) {
   return Timestamp.fromDate(new Date(value));
@@ -53,6 +93,26 @@ async function main() {
   await db.doc(`admins/${viewer.uid}`).delete();
   // Staff admin who may add users (mirrors a real team member such as Cynthia).
   await db.doc(`admins/${staff.uid}`).set({email: staffEmail, role: "staff", roles: rolesForLegacyRole("staff"), createdAt: FieldValue.serverTimestamp()});
+
+  /*
+   * The four roles nobody holds in production, one account each.
+   *
+   * role is written from legacyRoleFor, the same function setTeamMemberRoles
+   * uses, rather than being left out or guessed. resolvePermissions reads the
+   * roles array ahead of a legacy role of "staff", so these accounts resolve
+   * to their own role and not to staff-legacy — but writing only one of the
+   * two fields is exactly the disagreement phase 2 closed, and a seed that
+   * writes records real code would never write is a seed that tests nothing.
+   */
+  await Promise.all(ROLE_LOGINS.map(async (login) => {
+    const user = await ensureUser(login.email, login.password, login.displayName);
+    await db.doc(`admins/${user.uid}`).set({
+      email: login.email,
+      role: legacyRoleFor([login.roleId]),
+      roles: [login.roleId],
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }));
 
   const donations = [
     ["don-2025-jan", {amount: 100, currency: "USD", status: "verified", created: "2025-01-12T12:00:00Z", paid: "2025-01-12T12:02:00Z"}],
@@ -173,6 +233,9 @@ async function main() {
   console.log(`Admin login: ${adminEmail} / ${adminPassword}`);
   console.log(`Non-admin login: ${nonAdminEmail} / ${nonAdminPassword}`);
   console.log(`Staff admin (can add users): ${staffEmail} / ${staffPassword}`);
+  for (const login of ROLE_LOGINS) {
+    console.log(`${login.roleId}: ${login.email} / ${login.password}`);
+  }
   console.log(`Admin UID: ${admin.uid}; non-admin UID: ${viewer.uid}`);
 }
 
