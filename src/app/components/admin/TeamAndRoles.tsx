@@ -41,11 +41,30 @@ import "./TeamAndRoles.css";
 
 type TeamTab = "team" | "roles" | "audit";
 
-const TABS: Array<{id: TeamTab; label: string}> = [
+/*
+ * Whether Roles and Audit log are shown.
+ *
+ * The one switch. Everything behind both tabs is still here and still
+ * working: RolesTab and AuditLogTab are untouched, listRoles and
+ * listTeamAuditLog are still served and still behind team.view, the audit
+ * collection is still written on every change, and the roles this screen
+ * reads are still the roles the server resolves. Only the two buttons are
+ * gone. Set this to true and both come back with nothing else to change.
+ *
+ * The render branches for them are deliberately left below rather than
+ * deleted, so turning this on does not need them written again.
+ */
+const SHOW_ROLES_AND_AUDIT_TABS = false;
+
+const ALL_TABS: Array<{id: TeamTab; label: string}> = [
   {id: "team", label: "Team"},
   {id: "roles", label: "Roles"},
   {id: "audit", label: "Audit log"},
 ];
+
+const TABS: Array<{id: TeamTab; label: string}> = SHOW_ROLES_AND_AUDIT_TABS ?
+  ALL_TABS :
+  ALL_TABS.filter((entry) => entry.id === "team");
 
 export interface TeamAndRolesProps {
   /** The signed-in account, so it can be marked and protected. */
@@ -368,21 +387,24 @@ export function TeamAndRoles({
         Team &amp; roles
       </h3>
 
-      <div className="admin-tabs-row mt-3">
-        <div className="flex flex-wrap gap-3 text-[11px]">
-          {TABS.map(({id, label}) => (
-            <button
-              key={id}
-              type="button"
-              className="admin-tab"
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
+      {/* One tab is not a choice, so the row only appears when there are two. */}
+      {TABS.length > 1 && (
+        <div className="admin-tabs-row mt-3">
+          <div className="flex flex-wrap gap-3 text-[11px]">
+            {TABS.map(({id, label}) => (
+              <button
+                key={id}
+                type="button"
+                className="admin-tab"
+                aria-pressed={tab === id}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {!canManage && (
         <p role="status" className="admin-note mt-4">
