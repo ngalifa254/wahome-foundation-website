@@ -542,7 +542,7 @@ export function TeamAndRoles({
                         <td>
                           {labels.length === 0 ? (
                             <span title="This account predates roles; it resolves by its old role field.">
-                              {member.role === "superadmin" ? "Superadmin" : "Staff (legacy)"}
+                              {member.role === "superadmin" ? "Superadmin" : "Staff"}
                               <span className="admin-cell-sub">not migrated</span>
                             </span>
                           ) : (

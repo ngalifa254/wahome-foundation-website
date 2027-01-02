@@ -59,7 +59,7 @@ may *I* do, rather than who is on the team — and every role holds it.
 | Role id | Name | Permissions | Assigned to |
 | --- | --- | --: | --- |
 | `superadmin` | Superadmin | 63 | the three superadmin accounts |
-| `staff-legacy` | Staff (legacy) | 51 | every other existing admin |
+| `staff-legacy` | Staff | 51 | every other existing admin |
 | `race-coordinator` | Race coordinator | 21 | nobody yet |
 | `finance` | Finance | 16 | nobody yet |
 | `scholarship-officer` | Scholarship officer | 16 | nobody yet |
@@ -69,7 +69,7 @@ may *I* do, rather than who is on the team — and every role holds it.
 
 - **Superadmin** — every permission in both apps, including granting and
   removing the superadmin role itself.
-- **Staff (legacy)** — read everything, create and edit records, confirm
+- **Staff** (id `staff-legacy`) — read everything, create and edit records, confirm
   payments, upload documents, change a status one row or many at a time, and
   export. It manages no superadmin and, since phase 2, no team member at all;
   in Student Center it deletes nothing, archives nothing, and changes neither
