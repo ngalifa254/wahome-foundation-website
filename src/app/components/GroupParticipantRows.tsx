@@ -82,7 +82,17 @@ export default function GroupParticipantRows({
         <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
           Participants ({rows.length})
         </span>
-        <div className="flex flex-wrap gap-2">
+        {/*
+          * max-sm:hidden is the site's own mobile breakpoint: these two go
+          * away below 640px and nothing about them changes above it. They are
+          * display:none rather than merely invisible, so they leave no gap in
+          * the heading row; the gap-2 on that row only applies between items
+          * it still has, and justify-between with one item leaves the heading
+          * where it would sit anyway. Each row keeps its own category and
+          * type selects, so nothing is unreachable on a phone, it just takes
+          * the taps it always did.
+          */}
+        <div className="flex flex-wrap gap-2 max-sm:hidden">
           {/*
             * Copies row one's choice down the list. A group from one school
             * usually runs the same distance on the same ticket, and setting
